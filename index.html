@@ -19,6 +19,19 @@ button{cursor:pointer}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media (max-width:760px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:56vh auto;height:auto;overflow:auto}main{order:-1}}
 </style>
+<script>
+// mostra na tela qualquer erro (útil no Quest, que não tem console à vista)
+(() => {
+  const show = (t, m) => { const a = document.getElementById('title'), b = document.getElementById('stats'); if (t && a) a.textContent = t; if (b) { b.textContent = m; b.style.color = '#ff8fb0'; } };
+  addEventListener('error', e => {
+    const el = e.target;
+    if (el && el.tagName === 'SCRIPT') show('A biblioteca 3D não carregou', 'Falha ao baixar ' + (el.src || 'script') + '. Verifique a conexão e recarregue.');
+    else if (e.message) show(null, 'Erro: ' + e.message + (e.lineno ? ' (linha ' + e.lineno + ')' : ''));
+  }, true);
+  addEventListener('unhandledrejection', e => show(null, 'Erro: ' + ((e.reason && e.reason.message) || e.reason)));
+  setTimeout(() => { if (!window.__vrmolReady) show('A biblioteca 3D não carregou', 'O three.js de cdn.jsdelivr.net não respondeu em 25 s. Verifique a conexão e recarregue a página.'); }, 25000);
+})();
+</script>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
 </script>
@@ -98,8 +111,8 @@ dd{margin:0}
 </section>
 
 <section class="two">
-<label><span class="lbl">Representação</span><select id="rep"><option value="cartoon">Cartoon</option><option value="pocket">Cartoon + bolso do ligante</option><option value="space">Esferas (vdW)</option></select></label>
-<label><span class="lbl">Cor</span><select id="col"><option value="chain">Por cadeia</option><option value="rainbow">Arco-íris N→C</option><option value="ss">Estrutura secundária</option><option value="b">pLDDT / B-fator</option></select></label>
+<label><span class="lbl">Representação</span><select id="rep"><option value="cartoon">Cartoon</option><option value="pocket">Cartoon + bolso do ligante</option><option value="surface">Superfície molecular</option><option value="surfcart">Superfície transparente + cartoon</option><option value="space">Esferas (vdW)</option></select></label>
+<label><span class="lbl">Cor</span><select id="col"><option value="chain">Por cadeia</option><option value="rainbow">Arco-íris N→C</option><option value="ss">Estrutura secundária</option><option value="b">pLDDT / B-fator</option><option value="charge">Carga (Lys/Arg · Asp/Glu)</option></select></label>
 </section>
 
 <details open>
@@ -115,7 +128,7 @@ dd{margin:0}
 </dl>
 </details>
 
-<p class="foot">Dados do RCSB PDB e do AlphaFold DB (EMBL-EBI), baixados na hora. A prévia 3D funciona em qualquer navegador; o modo VR precisa do navegador do Quest.</p>
+<p class="foot">Dados do RCSB PDB e do AlphaFold DB (EMBL-EBI), baixados na hora. A prévia 3D funciona em qualquer navegador; o modo VR precisa do navegador do Quest. · versão 3</p>
 </aside>
 
 <main>
@@ -146,6 +159,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
+import { triTable } from 'three/addons/objects/MarchingCubes.js';
 
 {
 const $ = s => document.querySelector(s);
@@ -374,6 +388,15 @@ function finalize(m, isPDBfmt) {
   for (const r of R) { if (r.type === 'water') continue; for (let a = r.a0; a < r.a1; a++) rad = Math.max(rad, F[a * 3] ** 2 + F[a * 3 + 1] ** 2 + F[a * 3 + 2] ** 2); }
   m.P = F; m.R = Math.max(Math.sqrt(rad), 8);
   m.resCol = new Float32Array(R.length * 3);
+  m.atomRes = new Int32Array(N); m.q = new Int8Array(N);
+  const POS = { LYS:['CE', 'NZ'], ARG:['NE', 'CZ', 'NH1', 'NH2'] }, NEG = { ASP:['CG', 'OD1', 'OD2'], GLU:['CD', 'OE1', 'OE2'] };
+  R.forEach((r, ri) => {
+    for (let a = r.a0; a < r.a1; a++) {
+      m.atomRes[a] = ri; const nm = m.N[a];
+      if (POS[r.resn]?.includes(nm)) m.q[a] = 1;
+      else if (NEG[r.resn]?.includes(nm) || nm === 'OXT' || (r.type === 'nuc' && /^(P|OP1|OP2|O1P|O2P)$/.test(nm))) m.q[a] = -1;
+    }
+  });
   m.drug = R.filter(r => r.type === 'lig' && (r.pep || (r.heavy >= 6 && !ADDITIVE.has(r.resn))));
   m.nAtoms = R.reduce((s, r) => s + (r.type === 'water' ? 0 : r.heavy), 0);
   m.nPoly = R.reduce((s, r) => s + (r.type === 'aa' || r.type === 'nuc' ? 1 : 0), 0);
@@ -598,7 +621,10 @@ function buildCartoon(m) {
     steps.push({ a:s, b:xyz(P, r.base), r:.5, res:c.res[j] });
   }
   if (steps.length) g.add(cylinders(steps));
-  // ligantes e íons
+  return g;
+}
+function buildLig(m) {
+  const R = m.res, g = new THREE.Group();
   const atoms = [], pairs = [];
   let prev = null, prevList = null;
   for (const r of R) {
@@ -669,11 +695,179 @@ function buildSpace(m) {
   const g = new THREE.Group(); g.add(spheres(list, geoSphLow)); g.userData.coarse = coarse; return g;
 }
 
+// Superfície molecular (SES) em grade: SAS binário -> exterior por inundação -> EDT exata -> marching cubes
+// Função autocontida: roda num Web Worker (recebe a tabela triTable do three.js pelo argumento).
+function computeSurface(d) {
+  const P = d.P, R = d.R, ids = d.ids, probe = d.probe, tri = d.tri, n = R.length;
+  let rmax = 0; for (let i = 0; i < n; i++) if (R[i] > rmax) rmax = R[i];
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) { const v = P[i * 3 + c]; if (v < lo[c]) lo[c] = v; if (v > hi[c]) hi[c] = v; }
+  let vol = 1;
+  for (let c = 0; c < 3; c++) { lo[c] -= rmax + probe + 1; hi[c] += rmax + probe + 1; vol *= hi[c] - lo[c]; }
+  const h = Math.max(d.minH, Math.cbrt(vol / d.maxVox));
+  for (let c = 0; c < 3; c++) { lo[c] -= 2 * h; hi[c] += 2 * h; }
+  const nx = Math.ceil((hi[0] - lo[0]) / h) + 1, ny = Math.ceil((hi[1] - lo[1]) / h) + 1, nz = Math.ceil((hi[2] - lo[2]) / h) + 1;
+  const sxy = nx * ny, N = sxy * nz;
+
+  // 1) volume acessível ao solvente (centro da sonda não pode entrar)
+  const sas = new Uint8Array(N);
+  for (let a = 0; a < n; a++) {
+    const rr = R[a] + probe, rr2 = rr * rr, x = P[a * 3] - lo[0], y = P[a * 3 + 1] - lo[1], z = P[a * 3 + 2] - lo[2];
+    const i0 = Math.max(0, Math.ceil((x - rr) / h)), i1 = Math.min(nx - 1, Math.floor((x + rr) / h));
+    const j0 = Math.max(0, Math.ceil((y - rr) / h)), j1 = Math.min(ny - 1, Math.floor((y + rr) / h));
+    const k0 = Math.max(0, Math.ceil((z - rr) / h)), k1 = Math.min(nz - 1, Math.floor((z + rr) / h));
+    for (let k = k0; k <= k1; k++) {
+      const dz = k * h - z, dz2 = dz * dz;
+      for (let j = j0; j <= j1; j++) {
+        const dy = j * h - y, dyz = dy * dy + dz2; if (dyz > rr2) continue;
+        const row = j * nx + k * sxy;
+        for (let i = i0; i <= i1; i++) { const dx = i * h - x; if (dx * dx + dyz <= rr2) sas[row + i] = 1; }
+      }
+    }
+  }
+  // 2) exterior = região fora do SAS ligada à borda (cavidades internas viram interior)
+  const ext = new Uint8Array(N);
+  { const q = new Int32Array(N); let qh = 0, qt = 0; ext[0] = 1; q[qt++] = 0;
+    while (qh < qt) {
+      const v = q[qh++], i = v % nx, j = ((v / nx) | 0) % ny, k = (v / sxy) | 0;
+      if (i > 0 && !sas[v - 1] && !ext[v - 1]) { ext[v - 1] = 1; q[qt++] = v - 1; }
+      if (i < nx - 1 && !sas[v + 1] && !ext[v + 1]) { ext[v + 1] = 1; q[qt++] = v + 1; }
+      if (j > 0 && !sas[v - nx] && !ext[v - nx]) { ext[v - nx] = 1; q[qt++] = v - nx; }
+      if (j < ny - 1 && !sas[v + nx] && !ext[v + nx]) { ext[v + nx] = 1; q[qt++] = v + nx; }
+      if (k > 0 && !sas[v - sxy] && !ext[v - sxy]) { ext[v - sxy] = 1; q[qt++] = v - sxy; }
+      if (k < nz - 1 && !sas[v + sxy] && !ext[v + sxy]) { ext[v + sxy] = 1; q[qt++] = v + sxy; }
+    } }
+  // 3) distância euclidiana (ao quadrado) até o exterior: Felzenszwalb & Huttenlocher, um eixo por vez
+  const F = new Float32Array(N), INF = 1e20;
+  for (let v = 0; v < N; v++) F[v] = ext[v] ? 0 : INF;
+  const L = Math.max(nx, ny, nz), f = new Float64Array(L), o = new Float64Array(L), vv = new Int32Array(L), zz = new Float64Array(L + 1);
+  const dt = len => {
+    let k = 0; vv[0] = 0; zz[0] = -Infinity; zz[1] = Infinity;
+    for (let q = 1; q < len; q++) {
+      let p = vv[k], s = ((f[q] + q * q) - (f[p] + p * p)) / (2 * q - 2 * p);
+      while (s <= zz[k]) { k--; p = vv[k]; s = ((f[q] + q * q) - (f[p] + p * p)) / (2 * q - 2 * p); }
+      k++; vv[k] = q; zz[k] = s; zz[k + 1] = Infinity;
+    }
+    k = 0;
+    for (let q = 0; q < len; q++) { while (zz[k + 1] < q) k++; const p = vv[k]; o[q] = (q - p) * (q - p) + f[p]; }
+  };
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) {
+    const b = j * nx + k * sxy; let any = false;
+    for (let i = 0; i < nx; i++) { f[i] = F[b + i]; if (f[i]) any = true; }
+    if (!any) continue; dt(nx); for (let i = 0; i < nx; i++) F[b + i] = o[i];
+  }
+  for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
+    const b = i + k * sxy; let any = false;
+    for (let j = 0; j < ny; j++) { f[j] = F[b + j * nx]; if (f[j]) any = true; }
+    if (!any) continue; dt(ny); for (let j = 0; j < ny; j++) F[b + j * nx] = o[j];
+  }
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const b = i + j * nx; let any = false;
+    for (let k = 0; k < nz; k++) { f[k] = F[b + k * sxy]; if (f[k]) any = true; }
+    if (!any) continue; dt(nz); for (let k = 0; k < nz; k++) F[b + k * sxy] = o[k];
+  }
+  // campo: > 0 dentro da superfície excluída do solvente (mais longe do exterior que o raio da sonda)
+  // (desconta ~h/4: os centros dos voxels externos ficam um pouco além da borda real do SAS)
+  const off = probe + .25 * h;
+  for (let v = 0; v < N; v++) F[v] = Math.sqrt(F[v]) * h - off;
+
+  // 4) marching cubes com vértices compartilhados (cache de arestas por camada)
+  let pos = new Float32Array(1 << 16), np = 0, idx = new Uint32Array(1 << 17), ni = 0;
+  let xb = new Int32Array(sxy).fill(-1), yb = new Int32Array(sxy).fill(-1), xt = new Int32Array(sxy).fill(-1), yt = new Int32Array(sxy).fill(-1);
+  const ze = new Int32Array(sxy);
+  const co = [0, 1, 1 + nx, nx, sxy, 1 + sxy, 1 + nx + sxy, nx + sxy];
+  const cx = [0, 1, 1, 0, 0, 1, 1, 0], cy = [0, 0, 1, 1, 0, 0, 1, 1], cz = [0, 0, 0, 0, 1, 1, 1, 1];
+  const ea = [0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3], eb = [1, 2, 3, 0, 5, 6, 7, 4, 4, 5, 6, 7];
+  const di = [0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0], dj = [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1];
+  const cv = new Float64Array(8);
+  for (let k = 0; k < nz - 1; k++) {
+    if (k > 0) { let t = xb; xb = xt; xt = t; t = yb; yb = yt; yt = t; xt.fill(-1); yt.fill(-1); }
+    ze.fill(-1);
+    const A = [xb, yb, xb, yb, xt, yt, xt, yt, ze, ze, ze, ze];
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const v0 = i + j * nx + k * sxy; let ci = 0;
+      for (let c = 0; c < 8; c++) { const val = F[v0 + co[c]]; cv[c] = val; if (val < 0) ci |= 1 << c; }
+      if (ci === 0 || ci === 255) continue;
+      for (let t = ci * 16; tri[t] !== -1; t++) {
+        const e = tri[t], arr = A[e], slot = (i + di[e]) + (j + dj[e]) * nx;
+        let id = arr[slot];
+        if (id < 0) {
+          const a = ea[e], b = eb[e], s = -cv[a] / (cv[b] - cv[a]);
+          if (np + 3 > pos.length) { const g = new Float32Array(pos.length * 2); g.set(pos); pos = g; }
+          pos[np] = lo[0] + (i + cx[a] + s * (cx[b] - cx[a])) * h;
+          pos[np + 1] = lo[1] + (j + cy[a] + s * (cy[b] - cy[a])) * h;
+          pos[np + 2] = lo[2] + (k + cz[a] + s * (cz[b] - cz[a])) * h;
+          id = arr[slot] = np / 3; np += 3;
+        }
+        if (ni + 1 > idx.length) { const g = new Uint32Array(idx.length * 2); g.set(idx); idx = g; }
+        idx[ni++] = id;
+      }
+    }
+  }
+  pos = pos.slice(0, np); idx = idx.slice(0, ni);
+
+  // 5) átomo mais próximo de cada vértice (para colorir)
+  const cs = 5, gx = Math.ceil((hi[0] - lo[0]) / cs) + 1, gy = Math.ceil((hi[1] - lo[1]) / cs) + 1, gz = Math.ceil((hi[2] - lo[2]) / cs) + 1;
+  const head = new Int32Array(gx * gy * gz).fill(-1), next = new Int32Array(n);
+  const cell = (x, y, z) => Math.floor((x - lo[0]) / cs) + gx * (Math.floor((y - lo[1]) / cs) + gy * Math.floor((z - lo[2]) / cs));
+  for (let a = 0; a < n; a++) { const c = cell(P[a * 3], P[a * 3 + 1], P[a * 3 + 2]); next[a] = head[c]; head[c] = a; }
+  const nv = np / 3, va = new Int32Array(nv);
+  for (let v = 0; v < nv; v++) {
+    const x = pos[v * 3], y = pos[v * 3 + 1], z = pos[v * 3 + 2];
+    const ix = Math.floor((x - lo[0]) / cs), iy = Math.floor((y - lo[1]) / cs), iz = Math.floor((z - lo[2]) / cs);
+    let best = -1, bd = 1e9;
+    for (let c = -1; c <= 1; c++) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+      const X = ix + a, Y = iy + b, Z = iz + c; if (X < 0 || Y < 0 || Z < 0 || X >= gx || Y >= gy || Z >= gz) continue;
+      for (let t = head[X + gx * (Y + gy * Z)]; t >= 0; t = next[t]) {
+        const dx = P[t * 3] - x, dy = P[t * 3 + 1] - y, dz = P[t * 3 + 2] - z, dd = Math.sqrt(dx * dx + dy * dy + dz * dz) - R[t];
+        if (dd < bd) { bd = dd; best = t; }
+      }
+    }
+    va[v] = best >= 0 ? ids[best] : -1;
+  }
+  return { pos, idx, va, h, grid:[nx, ny, nz] };
+}
+
+const SURF_SRC = 'const computeSurface = ' + computeSurface.toString() + ';\nonmessage = e => { const r = computeSurface(e.data); postMessage(r, [r.pos.buffer, r.idx.buffer, r.va.buffer]); };';
+let surfURL = null;
+function surfaceAsync(m) {
+  const ids = [], P = [], Rr = [];
+  for (const r of m.res) if (r.type === 'aa' || r.type === 'nuc')
+    for (let a = r.a0; a < r.a1; a++) { ids.push(a); P.push(m.P[a*3], m.P[a*3+1], m.P[a*3+2]); Rr.push(VDW[m.E[a]] || 1.7); }
+  const data = { P:Float32Array.from(P), R:Float32Array.from(Rr), ids:Int32Array.from(ids), probe:1.4, tri:triTable, maxVox:4e6, minH:.6 };
+  return new Promise((res, rej) => {
+    const local = () => { try { res(computeSurface(data)); } catch (e) { rej(e); } };
+    try {
+      surfURL ||= URL.createObjectURL(new Blob([SURF_SRC], { type:'text/javascript' }));
+      const w = new Worker(surfURL);
+      w.onmessage = e => { w.terminate(); res(e.data); };
+      w.onerror = e => { e.preventDefault(); w.terminate(); local(); };
+      w.postMessage(data);
+    } catch { setTimeout(local, 30); }
+  });
+}
+const matSurf = new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.55, metalness:0 });
+const matSurfDepth = new THREE.MeshBasicMaterial({ colorWrite:false, transparent:true, depthWrite:true });
+const matSurfGlass = new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.4, metalness:0, transparent:true, opacity:.4, depthWrite:false });
+function buildSurfaceMesh(r) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(r.pos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(r.pos.length), 3));
+  geo.setIndex(new THREE.BufferAttribute(r.idx, 1));
+  geo.computeVertexNormals();
+  const g = new THREE.Group(), solid = new THREE.Mesh(geo, matSurf), depth = new THREE.Mesh(geo, matSurfDepth), glass = new THREE.Mesh(geo, matSurfGlass);
+  depth.renderOrder = 1; glass.renderOrder = 2;
+  for (const o of [solid, depth, glass]) o.frustumCulled = false;
+  solid.userData.va = r.va; g.add(solid, depth, glass); g.userData.parts = { solid, depth, glass };
+  return g;
+}
+
 /* ---------------- cores ---------------- */
 const SSC = { H:new THREE.Color('#ff5d8f'), E:new THREE.Color('#ffd23f'), C:new THREE.Color('#d3e4ea'), N:new THREE.Color('#5ec8f2') };
 const PLDDT = [[90, '#0053d6'], [70, '#65cbf3'], [50, '#ffdb13'], [-1, '#ff7d45']].map(([t, c]) => [t, new THREE.Color(c)]);
 const chainCol = (ci, out) => out.setHSL((.55 + ci * .618034) % 1, .62, .6, THREE.SRGBColorSpace);
 const BLO = new THREE.Color('#3b6fd8'), BMID = new THREE.Color('#f2f5f7'), BHI = new THREE.Color('#e0413a');
+const QPOS = new THREE.Color('#3f7bff'), QNEG = new THREE.Color('#ff4747'), QNEU = new THREE.Color('#e6eef1'), QNEU_R = new THREE.Color('#b9cbd3');
 
 function computeColors(m, mode) {
   const R = m.res, rc = m.resCol, c = new THREE.Color();
@@ -689,6 +883,7 @@ function computeColors(m, mode) {
       if (mode === 'chain') chainCol(ch.ci, c);
       else if (mode === 'rainbow') c.setHSL(.68 * (1 - j / Math.max(n - 1, 1)), .78, .56, THREE.SRGBColorSpace);
       else if (mode === 'ss') c.copy(r.type === 'nuc' ? SSC.N : SSC[r.ss]);
+      else if (mode === 'charge') c.copy(r.resn === 'LYS' || r.resn === 'ARG' ? QPOS : r.resn === 'ASP' || r.resn === 'GLU' ? QNEG : QNEU_R);
       else {
         const b = m.B[r.ca >= 0 ? r.ca : r.a0];
         if (m.isAF) c.copy(PLDDT.find(([t]) => b > t)[1]);
@@ -707,6 +902,14 @@ function paint(group, m) {
       const res = o.userData.res; let any = false;
       for (let i = 0; i < res.length; i++) if (res[i] >= 0) { c.fromArray(rc, res[i] * 3); o.setColorAt(i, c); any = true; }
       if (any) o.instanceColor.needsUpdate = true;
+    } else if (o.isMesh && o.userData.va) { // superfície: cor do átomo mais próximo
+      const va = o.userData.va, col = o.geometry.attributes.color, arr = col.array, byQ = colMode === 'charge';
+      for (let v = 0; v < va.length; v++) {
+        const a = va[v]; if (a < 0) continue;
+        if (byQ) { const q = m.q[a], cc = q > 0 ? QPOS : q < 0 ? QNEG : QNEU; arr[v*3] = cc.r; arr[v*3+1] = cc.g; arr[v*3+2] = cc.b; }
+        else { const k = m.atomRes[a] * 3; arr[v*3] = rc[k]; arr[v*3+1] = rc[k+1]; arr[v*3+2] = rc[k+2]; }
+      }
+      col.needsUpdate = true;
     } else if (o.isMesh && o.userData.vr) {
       const vr = o.userData.vr, col = o.geometry.attributes.color, arr = col.array;
       for (let v = 0; v < vr.length; v++) { const k = vr[v] * 3; arr[v*3] = rc[k]; arr[v*3+1] = rc[k+1]; arr[v*3+2] = rc[k+2]; }
@@ -718,23 +921,46 @@ function paint(group, m) {
 /* ---------------- estado e interface ---------------- */
 let M = null, source = 'pdb', repMode = 'cartoon', colMode = 'chain', lastId = '';
 const built = {};
-const REP_L = { cartoon:'Cartoon', pocket:'Cartoon + bolso do ligante', space:'Esferas (vdW)' };
-const COL_L = { chain:'Por cadeia', rainbow:'Arco-íris N→C', ss:'Estrutura secundária', b:'pLDDT / B-fator' };
+const REP_L = { cartoon:'Cartoon', pocket:'Cartoon + bolso do ligante', surface:'Superfície molecular', surfcart:'Superfície transparente + cartoon', space:'Esferas (vdW)' };
+const REPS = ['cartoon', 'pocket', 'surface', 'surfcart', 'space'], COLS = ['chain', 'rainbow', 'ss', 'b', 'charge'];
+const COL_L = { chain:'Por cadeia', rainbow:'Arco-íris N→C', ss:'Estrutura secundária', b:'pLDDT / B-fator', charge:'Carga (Lys/Arg · Asp/Glu)' };
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 
-function clearMol() { for (const k in built) { built[k]?.traverse(o => { if (o.geometry && o.geometry !== geoCyl && o.geometry !== geoSph && o.geometry !== geoSphLow) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); }); mol.remove(built[k]); delete built[k]; } }
+function clearMol() { busy = ''; for (const k in built) { if (!isObj(k)) { delete built[k]; continue; } built[k].traverse(o => { if (o.geometry && o.geometry !== geoCyl && o.geometry !== geoSph && o.geometry !== geoSphLow) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); }); mol.remove(built[k]); delete built[k]; } }
 
+let busy = '', surfJob = null;
+function showStats() { if (M) { if (busy) ui.stats.textContent = busy; else ui.stats.innerHTML = M.statsHTML || ''; } drawPanel(); }
+function isObj(k) { return built[k] instanceof THREE.Object3D; }
+function ensure(k) {
+  if (k in built) return;
+  if (k === 'surface') { // cálculo pesado: roda num worker sem travar a cena
+    built.surface = null; const m = M, t0 = performance.now();
+    busy = 'Calculando a superfície molecular…'; showStats();
+    surfJob = surfaceAsync(m).then(r => {
+      if (m !== M) return;
+      built.surface = buildSurfaceMesh(r); mol.add(built.surface); paint(built.surface, M);
+      busy = ''; M.surfInfo = `superfície: ${fmt(r.idx.length / 3)} triângulos, grade de ${r.h.toFixed(1).replace('.', ',')} Å, ${((performance.now() - t0) / 1000).toFixed(1).replace('.', ',')} s`;
+      console.info(M.surfInfo); applyVis(); showStats();
+    }).catch(e => { if (m !== M) return; console.error(e); busy = 'Não foi possível calcular a superfície: ' + e.message; delete built.surface; applyVis(); showStats(); });
+    return;
+  }
+  built[k] = k === 'cartoon' ? buildCartoon(M) : k === 'lig' ? buildLig(M) : k === 'pocket' ? buildPocket(M) : buildSpace(M);
+  if (built[k]) { mol.add(built[k]); paint(built[k], M); }
+}
+function applyVis() {
+  const r = repMode, surfReady = isObj('surface');
+  let need = { cartoon:['cartoon', 'lig'], pocket:['cartoon', 'lig', 'pocket'], surface:['surface', 'lig'], surfcart:['cartoon', 'lig', 'surface'], space:['space'] }[r];
+  if (r === 'surface' && !surfReady) need = ['cartoon', 'lig']; // mostra o cartoon enquanto a superfície é calculada
+  for (const k of need) ensure(k);
+  for (const k in built) if (isObj(k)) built[k].visible = need.includes(k);
+  if (surfReady) { const p = built.surface.userData.parts; p.solid.visible = r === 'surface'; p.depth.visible = p.glass.visible = r === 'surfcart'; }
+}
 function setRep(r, cycling) {
   if (!M) return;
-  if (r === 'pocket' && !M.drug.length) r = cycling ? 'space' : 'cartoon';
+  if (r === 'pocket' && !M.drug.length) r = cycling ? 'surface' : 'cartoon';
   repMode = r; ui.rep.value = r;
-  const need = r === 'space' ? ['space'] : r === 'pocket' ? ['cartoon', 'pocket'] : ['cartoon'];
-  for (const k of need) if (!(k in built)) {
-    built[k] = k === 'cartoon' ? buildCartoon(M) : k === 'pocket' ? buildPocket(M) : buildSpace(M);
-    if (built[k]) { mol.add(built[k]); paint(built[k], M); }
-  }
-  for (const k in built) if (built[k]) built[k].visible = need.includes(k);
-  drawPanel();
+  if (r === 'surface' || r === 'surfcart') ensure('surface');
+  applyVis(); drawPanel();
 }
 function setColor(c) {
   if (!M) return;
@@ -749,6 +975,7 @@ function legend() {
   const hex = c => '#' + c.getHexString();
   let h = '';
   if (colMode === 'ss') h = sw('#ff5d8f', 'Hélice') + sw('#ffd23f', 'Fita β') + sw('#d3e4ea', 'Alça') + (M.chains.some(c => c.nNuc) ? sw('#5ec8f2', 'Ácido nucleico') : '');
+  else if (colMode === 'charge') h = sw('#3f7bff', 'Positivo (Lys, Arg)') + sw('#ff4747', 'Negativo (Asp, Glu' + (M.chains.some(c => c.nNuc) ? ', fosfato' : '') + ')') + sw('#e6eef1', 'Neutro') + '<span>por tipo de resíduo, não é potencial eletrostático</span>';
   else if (colMode === 'b' && M.isAF) h = sw('#0053d6', 'pLDDT > 90') + sw('#65cbf3', '70–90') + sw('#ffdb13', '50–70') + sw('#ff7d45', '< 50');
   else if (colMode === 'b') h = `<span>B-fator ${M.bRange[0].toFixed(0)} <i class="grad" style="background:linear-gradient(90deg,#3b6fd8,#f2f5f7,#e0413a)"></i>${M.bRange[1].toFixed(0)}</span>`;
   else if (colMode === 'rainbow') h = `<span>N-terminal <i class="grad" style="background:linear-gradient(90deg,hsl(245,78%,56%),hsl(160,78%,56%),hsl(60,78%,56%),hsl(0,78%,56%))"></i>C-terminal</span>`;
@@ -768,20 +995,55 @@ function fitDesktop() {
   camera.position.set(HOME.x, HOME.y, HOME.z + d); controls.target.copy(HOME); controls.update();
 }
 
-function progress(got, total) {
-  ui.bar.style.width = total ? Math.min(100, got / total * 100) + '%' : '35%';
-  ui.stats.textContent = 'Baixando… ' + (got / 1048576).toFixed(1).replace('.', ',') + ' MB' + (total ? ' de ' + (total / 1048576).toFixed(1).replace('.', ',') + ' MB' : '');
+const kb = n => n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
+// baixa texto com vigia: se ficar sem receber dados, cancela e deixa o chamador tentar outra fonte
+async function fetchText(url, mode = 'stream') {
+  const ctl = new AbortController(), t0 = performance.now(), host = new URL(url).host;
+  let last = t0, got = 0, why = '';
+  const tick = () => {
+    const s = Math.round((performance.now() - t0) / 1000);
+    ui.stats.textContent = `Baixando de ${host}… ${got ? kb(got) + ' · ' : ''}${s} s`;
+    ui.bar.style.width = (10 + 80 * (1 - Math.exp(-got / 300000))) + '%';
+    const idle = performance.now() - last;
+    if (mode === 'stream' && idle > 30000) { why = 'ficou 30 s sem receber dados'; ctl.abort(); }
+    if (mode === 'plain' && performance.now() - t0 > 300000) { why = 'demorou mais de 5 min'; ctl.abort(); }
+  };
+  const timer = setInterval(tick, 500); tick();
+  try {
+    const r = await fetch(url, { signal:ctl.signal });
+    if (!r.ok) { const e = new Error(r.status === 404 ? 'não encontrado' : 'erro HTTP ' + r.status); e.status = r.status; throw e; }
+    last = performance.now();
+    let blob;
+    if (mode === 'plain' || !r.body) blob = await r.blob();
+    else {
+      const rd = r.body.getReader(), parts = [];
+      for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; last = performance.now(); }
+      blob = new Blob(parts);
+    }
+    if (url.endsWith('.gz')) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+    return await blob.text();
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error(`${host}: ${why || 'cancelado'}`);
+    if (!e.status) e.message = `${host}: ${e.message}`;
+    throw e;
+  } finally { clearInterval(timer); }
 }
-async function fetchText(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(r.status === 404 ? 'não encontrado' : 'erro HTTP ' + r.status);
-  const total = +r.headers.get('Content-Length') || 0;
-  if (!r.body) return r.text();
-  const rd = r.body.getReader(), parts = []; let got = 0;
-  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; progress(got, total); }
-  let blob = new Blob(parts);
-  if (url.endsWith('.gz')) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
-  return blob.text();
+// guarda cada estrutura baixada no cache do navegador: a segunda abertura no Quest é instantânea
+async function cached(key, get) {
+  let c = null;
+  try { c = await caches.open('vrmol-1'); const hit = await c.match(key); if (hit) return await hit.text(); } catch {}
+  const t = await get();
+  try { if (c) await c.put(key, new Response(t)); } catch {}
+  return t;
+}
+// tenta as fontes em ordem; 404 encerra, falha de rede passa para a próxima
+async function fetchFirst(sources) {
+  const errs = [];
+  for (const [url, mode] of sources) {
+    try { return await fetchText(url, mode); }
+    catch (e) { if (e.status === 404) throw e; errs.push(e.message); console.warn(e); }
+  }
+  throw new Error('não consegui baixar o arquivo (' + errs.join(' · ') + ')');
 }
 
 let loadTok = 0;
@@ -793,16 +1055,18 @@ async function load(kind, id, file) {
     let text, format = 'cif', title = '', isAF = false, label = id;
     if (kind === 'pdb') {
       if (!/^([0-9][A-Z0-9]{3}|PDB_[0-9A-Z]{8})$/.test(id)) throw new Error('código PDB inválido (4 caracteres, ex.: 6LU7)');
-      try { text = await fetchText(`https://files.rcsb.org/download/${id}${asm ? '-assembly1' : ''}.cif`); }
-      catch (e) { if (e.message === 'não encontrado' && !asm) throw new Error('estrutura não encontrada no PDB');
-        text = await fetchText(`https://www.ebi.ac.uk/pdbe/entry-files/download/${id.toLowerCase()}_updated.cif`); }
+      const f = id + (asm ? '-assembly1' : '') + '.cif';
+      try {
+        text = await cached('vrmol-cache/pdb/' + f, () => fetchFirst([[`https://files.rcsb.org/view/${f}`, 'stream'], [`https://files.rcsb.org/download/${f}`, 'plain'],
+          ...(asm ? [] : [[`https://www.ebi.ac.uk/pdbe/entry-files/download/${id.toLowerCase()}_updated.cif`, 'plain']])]));
+      } catch (e) { if (e.status === 404) throw new Error(asm ? 'montagem biológica não encontrada para ' + id : 'estrutura não encontrada no PDB'); throw e; }
     } else if (kind === 'af') {
       if (!/^[A-Z0-9]{6,10}$/.test(id)) throw new Error('use um código UniProt, ex.: P04637');
-      const r = await fetch(`https://alphafold.ebi.ac.uk/api/prediction/${id}`);
-      if (!r.ok) throw new Error(r.status === 404 ? 'sem modelo no AlphaFold DB para ' + id : 'erro HTTP ' + r.status);
-      const info = (await r.json())[0];
+      let info;
+      try { info = JSON.parse(await cached(`vrmol-cache/af/${id}.json`, () => fetchText(`https://alphafold.ebi.ac.uk/api/prediction/${id}`, 'plain')))[0]; }
+      catch (e) { if (e.status === 404 || e.status === 422) throw new Error('sem modelo no AlphaFold DB para ' + id); throw e; }
       title = [info.uniprotDescription, info.gene && '(' + info.gene + ')', info.organismScientificName && '· ' + info.organismScientificName].filter(Boolean).join(' ');
-      text = await fetchText(info.cifUrl || info.pdbUrl);
+      text = await cached(`vrmol-cache/af/${id}.txt`, () => fetchFirst([[info.cifUrl, 'stream'], [info.cifUrl, 'plain'], [info.pdbUrl, 'plain']].filter(x => x[0])));
       isAF = true; label = 'AF-' + id;
     } else {
       let blob = file;
@@ -826,9 +1090,10 @@ async function load(kind, id, file) {
     const labels = [...new Set(m.chains.map(c => c.label))];
     const ligs = [...new Set(m.drug.map(r => r.pep ? 'peptídeo (cadeia ' + r.pep + ')' : r.resn))];
     ui.title.innerHTML = `<span id="id">${esc(label)}</span> ${esc(m.title)}`;
-    ui.stats.innerHTML = [`${fmt(labels.length)} ${labels.length === 1 ? 'cadeia' : 'cadeias'}`, `${fmt(m.nAtoms)} átomos`,
+    m.statsHTML = [`${fmt(labels.length)} ${labels.length === 1 ? 'cadeia' : 'cadeias'}`, `${fmt(m.nAtoms)} átomos`,
       ligs.length ? `ligantes: <b>${esc(ligs.slice(0, 5).join(', '))}${ligs.length > 5 ? '…' : ''}</b>` : 'sem ligante orgânico',
       m.nAtoms > 120000 ? 'estrutura grande: no Quest prefira o cartoon' : ''].filter(Boolean).join(' · ');
+    showStats();
     if (kind !== 'file') store.set('vrmol:last', JSON.stringify({ kind, id }));
     ui.bar.style.width = '100%'; setTimeout(() => ui.bar.style.width = '0', 400);
     updateXRButtons();
@@ -837,7 +1102,7 @@ async function load(kind, id, file) {
     console.error(e);
     ui.bar.style.width = '0';
     ui.title.textContent = 'Não foi possível carregar ' + (file ? file.name : id);
-    ui.stats.textContent = /Failed to fetch|NetworkError|Load failed/.test(e.message) ? 'Falha de rede. Verifique a conexão do Quest e tente de novo.' : e.message;
+    ui.stats.textContent = (/Failed to fetch|NetworkError|Load failed/.test(e.message) ? 'Falha de rede (' + e.message + '). Verifique a conexão e tente de novo.' : e.message);
   }
 }
 
@@ -859,6 +1124,7 @@ function drawPanel() {
   if (line && lines < 3) x.fillText(line, 44, y);
   x.fillStyle = '#97bccb'; x.font = '400 28px Inter, sans-serif';
   x.fillText(`${REP_L[repMode]} · ${COL_L[colMode]}`, 44, 262);
+  if (busy) { x.fillStyle = '#ff2e7e'; x.fillText(busy.slice(0, 60), 44, 296); }
   const rows = [['Gatilho, grip ou pinça', 'segura, move e gira'], ['Duas mãos', 'muda o tamanho'], ['Analógico', 'tamanho e rotação'],
     ['A · B', 'recentralizar · cor'], ['X · Y', 'representação · painel']];
   x.font = '600 26px Inter, sans-serif';
@@ -934,8 +1200,8 @@ function pollPads(dt) {
       if (y && h === 'left') mol.rotateOnWorldAxis(right, y * dt * 2.2);
     }
     const b4 = !!gp.buttons[4]?.pressed, b5 = !!gp.buttons[5]?.pressed, pv = prevBtn[h] || {};
-    if (b4 && !pv.b4) h === 'right' ? placeInFront() : setRep(['cartoon', 'pocket', 'space'][(['cartoon', 'pocket', 'space'].indexOf(repMode) + 1) % 3], true);
-    if (b5 && !pv.b5) h === 'right' ? setColor(['chain', 'rainbow', 'ss', 'b'][(['chain', 'rainbow', 'ss', 'b'].indexOf(colMode) + 1) % 4]) : (panel.visible = !panel.visible);
+    if (b4 && !pv.b4) h === 'right' ? placeInFront() : setRep(REPS[(REPS.indexOf(repMode) + 1) % REPS.length], true);
+    if (b5 && !pv.b5) h === 'right' ? setColor(COLS[(COLS.indexOf(colMode) + 1) % COLS.length]) : (panel.visible = !panel.visible);
     prevBtn[h] = { b4, b5 };
   }
 }
@@ -1020,6 +1286,7 @@ resize(); checkXR();
 let start = { kind:'pdb', id:'6LU7' };
 try { const s = JSON.parse(store.get('vrmol:last')); if (s && s.id && (s.kind === 'pdb' || s.kind === 'af')) start = s; } catch {}
 setSource(start.kind); ui.q.value = start.id; load(start.kind, start.id);
+window.__vrmolReady = true;
 window.__vrmol = { get M() { return M; }, load, setRep, setColor, mol, renderer, scene, camera, inputs, regrab, updateGrab, placeInFront };
 }
 </script>

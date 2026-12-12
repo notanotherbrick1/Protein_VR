@@ -1,0 +1,1027 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proteínas em VR</title>
+<meta name="description" content="Visualizador de estruturas do PDB e do AlphaFold em realidade virtual (WebXR) para o Meta Quest 3, com controles e rastreamento de mãos.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#06222e;--pan:#0a2c3b;--line:#1c4d61;--ink:#dff1f7;--mut:#97bccb;--acc:#ff2e7e;--lig:#3ee089}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);height:100vh;height:100dvh;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media (max-width:760px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:56vh auto;height:auto;overflow:auto}main{order:-1}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+
+<aside>
+<style>
+aside{background:var(--pan);border-right:1px solid var(--line);padding:24px 22px 26px;overflow-y:auto;display:flex;flex-direction:column;gap:18px}
+h1{font:500 34px/1.05 'Space Grotesk',Inter,sans-serif;margin:0}
+.sub{margin:8px 0 0;color:var(--mut)}
+.lbl{display:block;font-size:13px;color:var(--mut);margin:0 0 6px}
+.seg{display:flex;border:1px solid var(--line);border-radius:12px;padding:3px;gap:3px}
+.seg button{flex:1;min-height:42px;border:0;border-radius:9px;background:none;color:var(--mut);font-weight:600}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.row{display:flex;gap:8px;margin:0}
+#q{flex:1;height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg);padding:0 14px;font-size:18px;letter-spacing:.03em;text-transform:uppercase}
+#q::placeholder{color:#58808f}
+#go{height:48px;padding:0 18px;border-radius:12px;border:1px solid var(--ink);background:none;font-weight:600}
+#go:hover{background:var(--ink);color:var(--bg)}
+.chk{display:flex;align-items:center;gap:10px;font-size:15px;color:var(--mut);min-height:40px;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+#file{width:100%;font-size:15px;color:var(--mut)}
+#file::file-selector-button{height:44px;margin-right:12px;padding:0 16px;border-radius:12px;border:1px solid var(--ink);background:none;color:var(--ink);font-weight:600}
+.chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.chips button{min-height:44px;padding:5px 12px;border-radius:12px;border:1px solid var(--line);background:none;text-align:left;line-height:1.2}
+.chips button:hover{border-color:var(--ink)}
+.chips b{display:block;font:500 15px/1.2 'Space Grotesk',sans-serif}
+.chips span{color:var(--mut);font-size:13px}
+.xr{display:grid;gap:10px}
+.xr button{min-height:58px;border-radius:14px;font-weight:600;font-size:18px}
+#vr{background:var(--acc);border:0;color:#fff}
+#ar{background:none;border:2px solid var(--acc)}
+.xr button:disabled{opacity:.4;cursor:not-allowed}
+#xrnote{font-size:14px;color:var(--mut);margin:0}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+select{width:100%;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 8px;font-size:16px}
+details{border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer;font-weight:600;min-height:32px}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 12px;margin:10px 0 0;font-size:14px}
+dt{color:var(--acc);font-weight:600}
+dd{margin:0}
+.foot{font-size:13px;color:var(--mut);margin:auto 0 0}
+</style>
+<header>
+<h1>Proteínas em VR</h1>
+<p class="sub">Estruturas do PDB e do AlphaFold no Meta Quest 3. Pegue, gire e mude o tamanho com os controles ou com as mãos.</p>
+</header>
+
+<section>
+<span class="lbl">Fonte</span>
+<div class="seg" id="src" role="group" aria-label="Fonte da estrutura">
+<button type="button" data-s="pdb" aria-pressed="true">PDB</button><button type="button" data-s="af" aria-pressed="false">AlphaFold</button><button type="button" data-s="file" aria-pressed="false">Arquivo</button>
+</div>
+</section>
+
+<section id="byid">
+<label class="lbl" for="q" id="qlbl">Código PDB</label>
+<form class="row" id="form"><input id="q" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ex.: 6LU7" maxlength="16"><button id="go">Carregar</button></form>
+<label class="chk" id="asmrow"><input type="checkbox" id="asm"> Montagem biológica (assembly 1)</label>
+</section>
+
+<section id="byfile" hidden>
+<label class="lbl" for="file">Arquivo .pdb, .cif ou .gz (estruturas próprias, modelos, docking)</label>
+<input type="file" id="file" accept=".pdb,.ent,.cif,.mmcif,.gz">
+</section>
+
+<section>
+<span class="lbl">Exemplos</span>
+<div class="chips" id="ex"></div>
+</section>
+
+<section class="xr">
+<button type="button" id="vr" disabled>Entrar em VR</button>
+<button type="button" id="ar" disabled>VR com passthrough</button>
+<p id="xrnote">Verificando suporte a WebXR…</p>
+</section>
+
+<section class="two">
+<label><span class="lbl">Representação</span><select id="rep"><option value="cartoon">Cartoon</option><option value="pocket">Cartoon + bolso do ligante</option><option value="space">Esferas (vdW)</option></select></label>
+<label><span class="lbl">Cor</span><select id="col"><option value="chain">Por cadeia</option><option value="rainbow">Arco-íris N→C</option><option value="ss">Estrutura secundária</option><option value="b">pLDDT / B-fator</option></select></label>
+</section>
+
+<details open>
+<summary>Controles no Quest</summary>
+<dl>
+<dt>Gatilho ou grip</dt><dd>Segura a molécula: mova e gire a mão</dd>
+<dt>Duas mãos</dt><dd>Afaste ou aproxime para mudar o tamanho e girar</dd>
+<dt>Pinça (mãos)</dt><dd>Igual ao gatilho; pinça com as duas mãos muda o tamanho</dd>
+<dt>Analógico dir.</dt><dd>↕ tamanho · ↔ gira</dd>
+<dt>Analógico esq.</dt><dd>↕ inclina · ↔ gira</dd>
+<dt>A · B</dt><dd>Recentralizar · trocar cor</dd>
+<dt>X · Y</dt><dd>Trocar representação · mostrar/ocultar painel</dd>
+</dl>
+</details>
+
+<p class="foot">Dados do RCSB PDB e do AlphaFold DB (EMBL-EBI), baixados na hora. A prévia 3D funciona em qualquer navegador; o modo VR precisa do navegador do Quest.</p>
+</aside>
+
+<main>
+<style>
+main{position:relative;min-height:0;overflow:hidden;background:radial-gradient(120% 90% at 55% 45%,#0e3a4e 0%,var(--bg) 70%)}
+#view{position:absolute;inset:0}
+#view canvas{display:block;width:100%;height:100%;touch-action:none}
+#info{position:absolute;left:0;top:0;right:0;padding:20px 24px 44px;pointer-events:none;background:linear-gradient(rgba(6,34,46,.92),rgba(6,34,46,0))}
+#title{font:500 clamp(22px,2.3vw,32px)/1.12 'Space Grotesk',sans-serif;margin:0;max-width:56ch;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#stats{margin:6px 0 0;color:var(--mut);font-size:15px;max-width:80ch}
+#stats b{color:var(--acc);font-weight:600}
+#bar{position:absolute;left:0;top:0;height:3px;width:0;background:var(--acc);transition:width .2s}
+#legend{position:absolute;left:24px;bottom:16px;right:200px;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--mut);pointer-events:none}
+#legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+#legend .grad{width:72px}
+#hint{position:absolute;right:16px;bottom:14px;margin:0;color:var(--mut);font-size:13px;pointer-events:none}
+@media (max-width:760px){#legend{right:16px;bottom:36px}}
+</style>
+<div id="view"></div>
+<div id="info"><h2 id="title">Carregando…</h2><p id="stats"></p></div>
+<div id="bar"></div>
+<div id="legend"></div>
+<p id="hint">Arraste para girar · role ou pince para aproximar</p>
+</main>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
+
+{
+const $ = s => document.querySelector(s);
+const ui = { title:$('#title'), stats:$('#stats'), bar:$('#bar'), legend:$('#legend'), q:$('#q'), qlbl:$('#qlbl'),
+  asm:$('#asm'), asmrow:$('#asmrow'), byid:$('#byid'), byfile:$('#byfile'), file:$('#file'), rep:$('#rep'), col:$('#col'),
+  vr:$('#vr'), ar:$('#ar'), xrnote:$('#xrnote'), ex:$('#ex') };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = n => n.toLocaleString('pt-BR');
+
+/* ---------------- tabelas químicas ---------------- */
+const EC = {C:'#909090',N:'#3d63ff',O:'#ff2a2a',S:'#ffcf33',P:'#ff8c1a',F:'#90e050',Cl:'#1ff01f',Br:'#b0413e',I:'#9b30c0',
+  Fe:'#e06633',Mg:'#8aff00',Zn:'#8a8fc8',Ca:'#3dff00',Na:'#ab5cf2',K:'#8f40d4',Mn:'#9c7ac7',Cu:'#c88033',Co:'#f090a0',
+  Ni:'#50d050',Se:'#ffa100',B:'#ffb5b5',Cd:'#ffd98f',Hg:'#b8b8d0'};
+const VDW = {C:1.7,N:1.55,O:1.52,S:1.8,P:1.8,Se:1.9,F:1.47,Cl:1.75,Br:1.85,I:1.98};
+const COV = {C:.76,N:.71,O:.66,S:1.05,P:1.07,Se:1.2,F:.57,Cl:1.02,Br:1.2,I:1.39,B:.84,Si:1.11};
+const METAL = new Set(['Fe','Mg','Zn','Ca','Na','K','Mn','Cu','Co','Ni','Cd','Hg','Sr','Ba','Cs','Rb','Li','Mo','W','Pt','Au','Ag','V','Cr','Al','Ga']);
+const WATER = new Set(['HOH','WAT','DOD','H2O','SOL','DIS']);
+const ADDITIVE = new Set(['GOL','EDO','PEG','PGE','PG4','1PE','P6G','MPD','SO4','PO4','ACT','FMT','DMS','TRS','MES','EPE','BME','CIT','IMD','ACY','IPA','EOH','MOH','NO3','SCN','AZI','2PE','12P','15P','TAR','MLI','SIN','FLC','PE4','PE8','BTB','B3P','NH4','UNX','UNL']);
+const LIG_C = new THREE.Color('#3ee089'), POCKET_C = new THREE.Color('#cbdce3');
+const _ec = {};
+const elCol = (el, carbon) => (el === 'C' && carbon) ? carbon : (_ec[el] ||= new THREE.Color(EC[el] || '#ff66cc'));
+const normEl = e => e ? e[0].toUpperCase() + e.slice(1).toLowerCase() : '';
+
+/* ---------------- leitura de mmCIF ---------------- */
+function tokenize(line, out) {
+  const n = line.length; let i = 0;
+  while (i < n) {
+    const c = line.charCodeAt(i);
+    if (c === 32 || c === 9) { i++; continue; }
+    if (c === 39 || c === 34) {
+      const q = line[i]; let j = i + 1;
+      while (j < n && !(line[j] === q && (j + 1 === n || line[j + 1] === ' ' || line[j + 1] === '\t'))) j++;
+      out.push(line.slice(i + 1, j)); i = j + 1;
+    } else {
+      let j = i; while (j < n && line[j] !== ' ' && line[j] !== '\t') j++;
+      out.push(line.slice(i, j)); i = j;
+    }
+  }
+}
+const unq = s => { s = s.trim(); return (s[0] === "'" || s[0] === '"') ? s.slice(1, -1) : s; };
+
+function newMol() { return { X:[], Y:[], Z:[], E:[], N:[], B:[], res:[], ss:[], title:'', _k:null }; }
+function pushAtom(m, key, info, name, el, x, y, z, b) {
+  if (key !== m._k) { m._k = key; info.a0 = m.X.length; m.res.push(info); }
+  m.X.push(x); m.Y.push(y); m.Z.push(z); m.E.push(el); m.N.push(name); m.B.push(b);
+  m.res[m.res.length - 1].a1 = m.X.length;
+}
+
+function parseCIF(text, allModels) {
+  const m = newMol(), lines = text.split(/\r?\n/), L = lines.length;
+  let i = 0;
+  while (i < L) {
+    const line = lines[i];
+    if (line.startsWith('loop_')) {
+      i++; const names = [];
+      while (i < L && lines[i][0] === '_') { names.push(lines[i].trim()); i++; }
+      if (!names.length) continue;
+      const cat = names[0].split('.')[0], cols = names.map(s => s.split('.')[1]);
+      let onRow = null;
+      if (cat === '_atom_site') onRow = atomRowHandler(m, cols, allModels);
+      else if (cat === '_struct_conf') onRow = ssHandler(m, cols, 'conf');
+      else if (cat === '_struct_sheet_range') onRow = ssHandler(m, cols, 'sheet');
+      let buf = [];
+      while (i < L) {
+        const l = lines[i];
+        if (l[0] === '_' || l[0] === '#' || l.startsWith('loop_') || l.startsWith('data_')) break;
+        if (l[0] === ';') {
+          let s = l.slice(1); i++;
+          while (i < L && lines[i][0] !== ';') { s += '\n' + lines[i]; i++; }
+          i++; if (onRow) buf.push(s);
+        } else { if (onRow) tokenize(l, buf); i++; }
+        if (onRow) while (buf.length >= cols.length) {
+          if (buf.length === cols.length) { onRow(buf); buf = []; } else onRow(buf.splice(0, cols.length));
+        }
+      }
+      continue;
+    }
+    if (/^_struct\.title\s/.test(line) || line.trim() === '_struct.title') {
+      let v = line.slice(13).trim();
+      if (!v) { i++; v = lines[i] || '';
+        if (v[0] === ';') { v = v.slice(1); i++; while (i < L && lines[i][0] !== ';') { v += ' ' + lines[i]; i++; } } }
+      m.title = unq(v).trim();
+    }
+    i++;
+  }
+  return m;
+}
+function atomRowHandler(m, cols, allModels) {
+  const ix = n => cols.indexOf(n);
+  const iG = ix('group_PDB'), iT = ix('type_symbol'), iA = ix('label_atom_id'), iAA = ix('auth_atom_id'), iAlt = ix('label_alt_id'),
+    iC = ix('label_comp_id'), iCA = ix('auth_comp_id'), iS = ix('label_asym_id'), iSA = ix('auth_asym_id'), iQ = ix('label_seq_id'),
+    iQA = ix('auth_seq_id'), iIns = ix('pdbx_PDB_ins_code'), iX = ix('Cartn_x'), iY = ix('Cartn_y'), iZ = ix('Cartn_z'),
+    iB = ix('B_iso_or_equiv'), iM = ix('pdbx_PDB_model_num');
+  let first = null;
+  return t => {
+    const model = iM >= 0 ? t[iM] : '1';
+    if (first === null) first = model;
+    if (!allModels && model !== first) return;
+    const alt = iAlt >= 0 ? t[iAlt] : '.';
+    if (alt !== '.' && alt !== '?' && alt !== 'A' && alt !== '1') return;
+    const name = iA >= 0 ? t[iA] : t[iAA];
+    const el = normEl(iT >= 0 ? t[iT] : name.replace(/[^A-Za-z]/g, '').slice(0, 1));
+    if (el === 'H' || el === 'D') return;
+    const asym = iS >= 0 ? t[iS] : t[iSA], auth = iSA >= 0 ? t[iSA] : asym, lseq = iQ >= 0 ? t[iQ] : '.';
+    const aseq = iQA >= 0 ? t[iQA] : lseq, ins = iIns >= 0 && t[iIns] !== '?' ? t[iIns] : '';
+    const ck = allModels && model !== first ? asym + '/' + model : asym;
+    const poly = lseq !== '.' && lseq !== '?';
+    const key = ck + '|' + (poly ? lseq : aseq + ins) + '|' + (iC >= 0 ? t[iC] : t[iCA]);
+    if (key !== m._k) {
+      pushAtom(m, key, { chain:ck, label:auth, resn:(iC >= 0 ? t[iC] : t[iCA]), num:aseq + ins, ssC:asym, ssN:poly ? parseInt(lseq) : NaN,
+        het:(iG >= 0 && t[iG] === 'HETATM'), poly }, name, el, +t[iX], +t[iY], +t[iZ], +t[iB] || 0);
+    } else pushAtom(m, key, null, name, el, +t[iX], +t[iY], +t[iZ], +t[iB] || 0);
+  };
+}
+function ssHandler(m, cols, kind) {
+  const ix = n => cols.indexOf(n);
+  const iT = ix('conf_type_id'), iBC = ix('beg_label_asym_id'), iBS = ix('beg_label_seq_id'), iES = ix('end_label_seq_id');
+  return t => {
+    let type = 'E';
+    if (kind === 'conf') {
+      const ct = t[iT] || '';
+      if (/^HELX_(P|RH)/.test(ct)) type = 'H'; else if (/^STRN/.test(ct)) type = 'E'; else return;
+    }
+    const b = parseInt(t[iBS]), e = parseInt(t[iES]);
+    if (iBC >= 0 && !isNaN(b) && !isNaN(e)) m.ss.push({ c:t[iBC], b, e, type });
+  };
+}
+
+/* ---------------- leitura de PDB ---------------- */
+function parsePDB(text, allModels) {
+  const m = newMol(), lines = text.split(/\r?\n/);
+  let model = 0, skip = false, titleParts = [];
+  for (const l of lines) {
+    const rec = l.slice(0, 6);
+    if (rec === 'MODEL ') { model++; skip = !allModels && model > 1; continue; }
+    if (rec === 'TITLE ') { titleParts.push(l.slice(10).trim()); continue; }
+    if (rec === 'HELIX ') { m.ss.push({ c:l[19], b:parseInt(l.slice(21, 25)), e:parseInt(l.slice(33, 37)), type:'H' }); continue; }
+    if (rec === 'SHEET ') { m.ss.push({ c:l[21], b:parseInt(l.slice(22, 26)), e:parseInt(l.slice(33, 37)), type:'E' }); continue; }
+    if (skip || (rec !== 'ATOM  ' && rec !== 'HETATM')) continue;
+    const alt = l[16];
+    if (alt !== ' ' && alt !== 'A' && alt !== '1' && alt !== undefined) continue;
+    const name = l.slice(12, 16).trim();
+    let el = normEl(l.slice(76, 78).trim());
+    if (!el) { const s = l.slice(12, 14).trim().replace(/[^A-Za-z]/g, ''); el = normEl(s.length === 2 && l[12] !== ' ' ? s : name.replace(/[^A-Za-z]/g, '')[0]); }
+    if (el === 'H' || el === 'D') continue;
+    const resn = l.slice(17, 20).trim(), ch = l[21] || ' ', seq = l.slice(22, 26).trim(), ins = (l[26] || ' ').trim();
+    const ck = (ch.trim() || '_') + (allModels && model > 1 ? '/' + model : '');
+    const key = ck + '|' + seq + ins + '|' + resn;
+    const info = key !== m._k ? { chain:ck, label:ch.trim() || '_', resn, num:seq + ins, ssC:ch, ssN:parseInt(seq), het:rec === 'HETATM', poly:null } : null;
+    pushAtom(m, key, info, name, el, +l.slice(30, 38), +l.slice(38, 46), +l.slice(46, 54), +l.slice(60, 66) || 0);
+  }
+  m.title = titleParts.join(' ').replace(/\s+/g, ' ');
+  return m;
+}
+
+/* ---------------- montagem do modelo ---------------- */
+function finalize(m, isPDBfmt) {
+  const R = m.res, X = m.X, Y = m.Y, Z = m.Z;
+  for (const r of R) {
+    r.ca = r.o = r.p = r.c4 = r.base = r.c = r.n = r.o3 = -1; let n9 = -1, n1 = -1, n3 = -1, c1 = -1;
+    for (let a = r.a0; a < r.a1; a++) {
+      switch (m.N[a]) {
+        case 'CA': if (m.E[a] === 'C') r.ca = a; break;
+        case 'O': r.o = a; break; case 'C': r.c = a; break; case 'N': r.n = a; break;
+        case 'P': r.p = a; break; case "C4'": case 'C4*': r.c4 = a; break; case "C1'": case 'C1*': c1 = a; break;
+        case "O3'": case 'O3*': r.o3 = a; break;
+        case 'N9': n9 = a; break; case 'N1': n1 = a; break; case 'N3': n3 = a; break;
+      }
+    }
+    r.isAA = r.ca >= 0 && (r.n >= 0 || r.c >= 0);
+    r.isNuc = r.c4 >= 0 && c1 >= 0;
+    r.base = n9 >= 0 ? n1 : n3;
+    r.heavy = r.a1 - r.a0;
+  }
+  if (isPDBfmt) { // em PDB, HETATM pode ser resíduo modificado dentro da cadeia
+    for (let i = 0; i < R.length; i++) {
+      const r = R[i];
+      if (!r.het) { r.poly = r.isAA || r.isNuc; continue; }
+      const prev = R[i - 1], next = R[i + 1];
+      const inside = prev && next && prev.chain === r.chain && next.chain === r.chain && !prev.het && !next.het;
+      r.poly = !WATER.has(r.resn) && (r.isAA || (r.isNuc && inside));
+    }
+  }
+  for (const r of R) {
+    if (WATER.has(r.resn)) r.type = 'water';
+    else if (r.poly && r.isAA) r.type = 'aa';
+    else if (r.poly && r.isNuc) r.type = 'nuc';
+    else if (r.poly) r.type = 'skip';
+    else r.type = r.heavy === 1 ? 'ion' : 'lig';
+    r.ss = 'C';
+  }
+  // cadeias de polímero
+  const chains = [], cmap = new Map();
+  R.forEach((r, i) => {
+    if (r.type !== 'aa' && r.type !== 'nuc') return;
+    let c = cmap.get(r.chain);
+    if (!c) { c = { key:r.chain, label:r.label, res:[], nAA:0, nNuc:0 }; cmap.set(r.chain, c); chains.push(c); }
+    c.res.push(i); r.type === 'aa' ? c.nAA++ : c.nNuc++;
+  });
+  // peptídeos curtos ao lado de uma proteína maior (inibidores peptidomiméticos, substratos) viram ligantes
+  const longest = Math.max(0, ...chains.map(c => c.res.length));
+  m.chains = chains.filter(c => {
+    if (c.nNuc || c.res.length > 15 || longest <= 30) return true;
+    for (const ri of c.res) { R[ri].type = 'lig'; R[ri].pep = c.label; }
+    return false;
+  });
+  m.chains.forEach((c, ci) => { c.ci = ci; c.res.forEach((ri, j) => { R[ri].ci = ci; R[ri].j = j; }); });
+  // estrutura secundária
+  if (m.ss.length) {
+    const by = new Map();
+    for (const s of m.ss) { if (!by.has(s.c)) by.set(s.c, []); by.get(s.c).push(s); }
+    for (const r of R) {
+      if (r.type !== 'aa') continue;
+      const list = by.get(r.ssC); if (!list) continue;
+      for (const s of list) if (r.ssN >= s.b && r.ssN <= s.e) { r.ss = s.type; break; }
+    }
+  } else guessSS(m);
+  // centro e raio
+  const N = X.length, F = new Float32Array(N * 3);
+  let cx = 0, cy = 0, cz = 0, cnt = 0;
+  for (const r of R) { if (r.type === 'water') continue; for (let a = r.a0; a < r.a1; a++) { cx += X[a]; cy += Y[a]; cz += Z[a]; cnt++; } }
+  if (!cnt) throw new Error('nenhum átomo encontrado no arquivo');
+  cx /= cnt; cy /= cnt; cz /= cnt;
+  let rad = 0;
+  for (let a = 0; a < N; a++) { F[a * 3] = X[a] - cx; F[a * 3 + 1] = Y[a] - cy; F[a * 3 + 2] = Z[a] - cz; }
+  for (const r of R) { if (r.type === 'water') continue; for (let a = r.a0; a < r.a1; a++) rad = Math.max(rad, F[a * 3] ** 2 + F[a * 3 + 1] ** 2 + F[a * 3 + 2] ** 2); }
+  m.P = F; m.R = Math.max(Math.sqrt(rad), 8);
+  m.resCol = new Float32Array(R.length * 3);
+  m.drug = R.filter(r => r.type === 'lig' && (r.pep || (r.heavy >= 6 && !ADDITIVE.has(r.resn))));
+  m.nAtoms = R.reduce((s, r) => s + (r.type === 'water' ? 0 : r.heavy), 0);
+  m.nPoly = R.reduce((s, r) => s + (r.type === 'aa' || r.type === 'nuc' ? 1 : 0), 0);
+  delete m.X; delete m.Y; delete m.Z;
+  return m;
+}
+const dist2 = (P, a, b) => (P[a*3]-P[b*3])**2 + (P[a*3+1]-P[b*3+1])**2 + (P[a*3+2]-P[b*3+2])**2;
+
+// estrutura secundária aproximada pelas distâncias entre C-alfa (quando o arquivo não traz HELIX/SHEET)
+function guessSS(m) {
+  const R = m.res, X = m.X, Y = m.Y, Z = m.Z;
+  const d = (a, b) => Math.hypot(X[a] - X[b], Y[a] - Y[b], Z[a] - Z[b]);
+  const ext = [];
+  for (const c of m.chains) {
+    const rs = c.res.map(i => R[i]).filter(r => r.type === 'aa'), n = rs.length;
+    for (let i = 0; i + 4 < n; i++) {
+      const d3 = d(rs[i].ca, rs[i + 3].ca), d4 = d(rs[i].ca, rs[i + 4].ca);
+      if (d3 > 4.4 && d3 < 5.7 && d4 > 5.6 && d4 < 6.9) for (let k = i; k <= i + 4; k++) rs[k].ss = 'H';
+    }
+    for (let i = 1; i + 1 < n; i++) if (rs[i].ss === 'C' && d(rs[i - 1].ca, rs[i + 1].ca) > 6.1) { rs[i]._ext = true; rs[i]._ci = c.key; rs[i]._k = i; ext.push(rs[i]); }
+  }
+  const cell = 5.5, g = new Map(), key = (x, y, z) => ((Math.floor(x / cell) + 600) * 1200 + Math.floor(y / cell) + 600) * 1200 + Math.floor(z / cell) + 600;
+  for (const r of ext) { const k = key(X[r.ca], Y[r.ca], Z[r.ca]); (g.get(k) || g.set(k, []).get(k)).push(r); }
+  for (const r of ext) {
+    const x = X[r.ca], y = Y[r.ca], z = Z[r.ca];
+    search: for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
+      const l = g.get(key(x + a * cell, y + b * cell, z + c * cell)); if (!l) continue;
+      for (const s of l) if (s !== r && (s._ci !== r._ci || Math.abs(s._k - r._k) > 2) && d(r.ca, s.ca) < 5.5) { r.ss = 'E'; break search; }
+    }
+  }
+  for (const c of m.chains) { // remove trechos curtos demais
+    const rs = c.res.map(i => R[i]);
+    for (let i = 0; i < rs.length;) {
+      let j = i; while (j < rs.length && rs[j].ss === rs[i].ss) j++;
+      if (rs[i].ss !== 'C' && j - i < (rs[i].ss === 'H' ? 4 : 3)) for (let k = i; k < j; k++) rs[k].ss = 'C';
+      i = j;
+    }
+  }
+}
+
+/* ---------------- cena ---------------- */
+const view = $('#view');
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setClearColor(0x000000, 0);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+view.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const BG = new THREE.Color('#06222e');
+const camera = new THREE.PerspectiveCamera(42, 1, 0.01, 200);
+scene.add(camera);
+scene.add(new THREE.HemisphereLight(0xe8f6ff, 0x1c2f3a, 1.5));
+const head = new THREE.DirectionalLight(0xffffff, 2.1);
+head.position.set(0.4, 0.6, 0.2); camera.add(head); camera.add(head.target); head.target.position.set(0, 0, -1);
+const fill = new THREE.DirectionalLight(0xbfe6ff, 0.5); fill.position.set(-1, -0.5, 1); scene.add(fill);
+
+const HOME = new THREE.Vector3(0, 1.4, -0.7);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.target.copy(HOME);
+
+const floor = new THREE.GridHelper(8, 32, 0x2a6a82, 0x123c4d); floor.visible = false; scene.add(floor);
+const mol = new THREE.Group(); scene.add(mol);
+
+const matSolid = new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.48, metalness:0 });
+const matInst = new THREE.MeshStandardMaterial({ roughness:.42, metalness:0 });
+const geoCyl = new THREE.CylinderGeometry(1, 1, 1, 10, 1, true);
+const geoSph = new THREE.IcosahedronGeometry(1, 2);
+const geoSphLow = new THREE.IcosahedronGeometry(1, 1);
+
+function resize() {
+  if (renderer.xr.isPresenting) return;
+  const w = view.clientWidth, h = view.clientHeight; if (!w || !h) return;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+const ro = new ResizeObserver(resize); ro.observe(view);
+
+/* ---------------- geometria ---------------- */
+const PA = { H:1.3, E:1.1, C:.32 }, PB = { H:.3, E:.3, C:.32 };
+const cr = (p0, p1, p2, p3, t) => { const t2 = t * t, t3 = t2 * t; return .5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3); };
+
+function addTube(m, seg, nuc, K, Mr, G) {
+  const n = seg.length; if (n < 2) return;
+  const R = m.res, F = m.P, P = new Float32Array(n * 3), W = nuc ? null : new Float32Array(n * 3), ss = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = R[seg[i]], a = nuc ? (r.p >= 0 ? r.p : r.c4) : r.ca;
+    P[i*3] = F[a*3]; P[i*3+1] = F[a*3+1]; P[i*3+2] = F[a*3+2];
+    ss[i] = nuc ? 'N' : r.ss;
+    if (!nuc && r.o >= 0) {
+      W[i*3] = F[r.o*3] - F[a*3]; W[i*3+1] = F[r.o*3+1] - F[a*3+1]; W[i*3+2] = F[r.o*3+2] - F[a*3+2];
+      if (i > 0 && W[i*3]*W[i*3-3] + W[i*3+1]*W[i*3-2] + W[i*3+2]*W[i*3-1] < 0) { W[i*3] *= -1; W[i*3+1] *= -1; W[i*3+2] *= -1; }
+    }
+  }
+  if (!nuc) { // alisa o zigue-zague das fitas beta
+    const Q = P.slice();
+    for (let i = 1; i < n - 1; i++) if (ss[i] === 'E' && ss[i-1] === 'E' && ss[i+1] === 'E')
+      for (let c = 0; c < 3; c++) Q[i*3+c] = (P[i*3-3+c] + 2 * P[i*3+c] + P[i*3+3+c]) / 4;
+    P.set(Q);
+  }
+  const nS = (n - 1) * K + 1, S = new Float32Array(nS * 3);
+  for (let i = 0; i < n - 1; i++) {
+    const i0 = Math.max(i - 1, 0), i2 = i + 1, i3 = Math.min(i + 2, n - 1);
+    for (let k = 0; k < K; k++) { const t = k / K, s = (i * K + k) * 3;
+      for (let c = 0; c < 3; c++) S[s+c] = cr(P[i0*3+c], P[i*3+c], P[i2*3+c], P[i3*3+c], t); }
+  }
+  S.set(P.subarray((n - 1) * 3), (nS - 1) * 3);
+  const base = G.pos.length / 3, T = new THREE.Vector3(), w = new THREE.Vector3(), N = new THREE.Vector3(), pw = new THREE.Vector3();
+  let has = false;
+  for (let s = 0; s < nS; s++) {
+    const a = Math.max(s - 1, 0), b = Math.min(s + 1, nS - 1);
+    T.set(S[b*3] - S[a*3], S[b*3+1] - S[a*3+1], S[b*3+2] - S[a*3+2]).normalize();
+    let r = Math.floor(s / K), f = (s - r * K) / K; if (r >= n - 1) { r = n - 1; f = 0; }
+    const r1 = Math.min(r + 1, n - 1);
+    if (W) w.set(W[r*3] + (W[r1*3] - W[r*3]) * f, W[r*3+1] + (W[r1*3+1] - W[r*3+1]) * f, W[r*3+2] + (W[r1*3+2] - W[r*3+2]) * f);
+    else if (has) w.copy(pw); else w.set(0, 1, 0);
+    w.addScaledVector(T, -w.dot(T));
+    if (w.lengthSq() < 1e-6 && has) w.copy(pw).addScaledVector(T, -pw.dot(T));
+    if (w.lengthSq() < 1e-6) { w.set(0, 1, 0).cross(T); if (w.lengthSq() < 1e-6) w.set(1, 0, 0).cross(T); }
+    w.normalize(); if (has && w.dot(pw) < 0) w.negate();
+    pw.copy(w); has = true;
+    N.crossVectors(T, w);
+    let A, B;
+    if (nuc) A = B = .8;
+    else {
+      const s0 = ss[r], s1 = ss[r1];
+      if (s0 === 'E' && s1 !== 'E' && r < n - 1) { A = 1.85 * (1 - f) + PA.C * f; B = PB.E * (1 - f) + PB.C * f; }
+      else { const t = f * f * (3 - 2 * f); A = PA[s0] + (PA[s1] - PA[s0]) * t; B = PB[s0] + (PB[s1] - PB[s0]) * t; }
+    }
+    const rc = seg[f < .5 ? r : r1];
+    for (let k = 0; k < Mr; k++) {
+      const th = k / Mr * Math.PI * 2, c = Math.cos(th) * A, sn = Math.sin(th) * B;
+      G.pos.push(S[s*3] + w.x * c + N.x * sn, S[s*3+1] + w.y * c + N.y * sn, S[s*3+2] + w.z * c + N.z * sn);
+      G.vr.push(rc);
+    }
+  }
+  for (let s = 0; s < nS - 1; s++) for (let k = 0; k < Mr; k++) {
+    const a = base + s * Mr + k, b = base + s * Mr + (k + 1) % Mr, c = a + Mr, d = b + Mr;
+    G.idx.push(a, b, c, b, d, c);
+  }
+}
+
+// instâncias: esferas e cilindros
+function spheres(list, geo) {
+  const im = new THREE.InstancedMesh(geo, matInst, list.length), mt = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
+  list.forEach((o, i) => { p.set(o.x, o.y, o.z); s.setScalar(o.r); mt.compose(p, q, s); im.setMatrixAt(i, mt); im.setColorAt(i, o.c || BLACK); });
+  im.frustumCulled = false; im.userData.res = list.map(o => o.res ?? -1); return im;
+}
+const BLACK = new THREE.Color(0);
+function cylinders(list) {
+  const im = new THREE.InstancedMesh(geoCyl, matInst, list.length), mt = new THREE.Matrix4(), q = new THREE.Quaternion(),
+    a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  list.forEach((o, i) => {
+    a.fromArray(o.a); b.fromArray(o.b); d.subVectors(b, a); const len = d.length() || 1e-3; d.divideScalar(len);
+    q.setFromUnitVectors(up, d); s.set(o.r, len, o.r); a.add(b).multiplyScalar(.5); mt.compose(a, q, s);
+    im.setMatrixAt(i, mt); im.setColorAt(i, o.c || BLACK);
+  });
+  im.frustumCulled = false; im.userData.res = list.map(o => o.res ?? -1); return im;
+}
+const xyz = (P, a) => [P[a*3], P[a*3+1], P[a*3+2]];
+function bondsWithin(m, atoms, out) {
+  const P = m.P;
+  for (let i = 0; i < atoms.length; i++) for (let j = i + 1; j < atoms.length; j++) {
+    const a = atoms[i], b = atoms[j], ea = m.E[a], eb = m.E[b];
+    const ra = COV[ea] ?? (METAL.has(ea) ? 0 : .8), rb = COV[eb] ?? (METAL.has(eb) ? 0 : .8);
+    if (!ra || !rb) continue;
+    const lim = ra + rb + .42, d2 = dist2(P, a, b);
+    if (d2 < lim * lim && d2 > .16) out.push([a, b]);
+  }
+}
+function bondsBetween(m, A, B, out) {
+  const P = m.P;
+  for (const a of A) for (const b of B) {
+    const ra = COV[m.E[a]], rb = COV[m.E[b]]; if (!ra || !rb) continue;
+    const lim = ra + rb + .42; if (dist2(P, a, b) < lim * lim) out.push([a, b]);
+  }
+}
+function ballStick(m, pairs, atoms, carbon, rA, rB, resOf) {
+  const P = m.P, at = [], bd = [];
+  for (const a of atoms) { const [x, y, z] = xyz(P, a); const ion = METAL.has(m.E[a]);
+    at.push({ x, y, z, r:ion ? .75 : rA, c:elCol(m.E[a], carbon) }); }
+  for (const [a, b] of pairs) {
+    const A = xyz(P, a), B = xyz(P, b), M2 = [(A[0]+B[0])/2, (A[1]+B[1])/2, (A[2]+B[2])/2];
+    bd.push({ a:A, b:M2, r:rB, c:elCol(m.E[a], carbon) }, { a:M2, b:B, r:rB, c:elCol(m.E[b], carbon) });
+  }
+  const g = new THREE.Group();
+  if (at.length) g.add(spheres(at, geoSph));
+  if (bd.length) g.add(cylinders(bd));
+  return g;
+}
+
+function buildCartoon(m) {
+  const g = new THREE.Group(), R = m.res, P = m.P;
+  const [K, Mr] = m.nPoly <= 4000 ? [7, 12] : m.nPoly <= 15000 ? [5, 8] : [3, 6];
+  const G = { pos:[], idx:[], vr:[] };
+  for (const c of m.chains) {
+    let seg = [], segNuc = null, last = -1;
+    const flush = () => { if (seg.length > 1) addTube(m, seg, segNuc, K, Mr, G); seg = []; };
+    for (const ri of c.res) {
+      const r = R[ri], nuc = r.type === 'nuc', a = nuc ? (r.p >= 0 ? r.p : r.c4) : r.ca;
+      if (seg.length && (nuc !== segNuc || dist2(P, a, last) > (nuc ? 72 : 18.5))) flush();
+      seg.push(ri); segNuc = nuc; last = a;
+    }
+    flush();
+  }
+  if (G.idx.length) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(G.pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(G.pos.length), 3));
+    geo.setIndex(G.pos.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(G.idx, 1) : new THREE.Uint16BufferAttribute(G.idx, 1));
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, matSolid); mesh.frustumCulled = false; mesh.userData.vr = Int32Array.from(G.vr);
+    g.add(mesh);
+  }
+  // degraus das bases nos ácidos nucleicos
+  const steps = [];
+  for (const c of m.chains) for (let j = 0; j < c.res.length; j++) {
+    const r = R[c.res[j]]; if (r.type !== 'nuc' || r.base < 0) continue;
+    const nx = R[c.res[j + 1]], a0 = r.p >= 0 ? r.p : r.c4;
+    let s = xyz(P, r.c4 >= 0 ? r.c4 : a0);
+    if (r.p >= 0 && nx && nx.type === 'nuc' && nx.p >= 0 && dist2(P, r.p, nx.p) < 72) { const A = xyz(P, r.p), B = xyz(P, nx.p); s = [(A[0]+B[0])/2, (A[1]+B[1])/2, (A[2]+B[2])/2]; }
+    steps.push({ a:s, b:xyz(P, r.base), r:.5, res:c.res[j] });
+  }
+  if (steps.length) g.add(cylinders(steps));
+  // ligantes e íons
+  const atoms = [], pairs = [];
+  let prev = null, prevList = null;
+  for (const r of R) {
+    if (r.type !== 'lig' && r.type !== 'ion') { prev = null; continue; }
+    const list = []; for (let a = r.a0; a < r.a1; a++) list.push(a);
+    atoms.push(...list); bondsWithin(m, list, pairs);
+    if (prev && prev.chain === r.chain && r.type === 'lig' && prev.type === 'lig') bondsBetween(m, prevList, list, pairs);
+    prev = r; prevList = list;
+  }
+  if (atoms.length) g.add(ballStick(m, pairs, atoms, LIG_C, .34, .15));
+  return g;
+}
+
+function buildPocket(m) {
+  if (!m.drug.length) return null;
+  const P = m.P, R = m.res, cell = 5, grid = new Map();
+  const key = (x, y, z) => ((Math.floor(x / cell) + 600) * 1200 + Math.floor(y / cell) + 600) * 1200 + Math.floor(z / cell) + 600;
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (const r of m.drug) for (let a = r.a0; a < r.a1; a++) {
+    const k = key(P[a*3], P[a*3+1], P[a*3+2]); (grid.get(k) || grid.set(k, []).get(k)).push(a);
+    for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], P[a*3+c] - 5); hi[c] = Math.max(hi[c], P[a*3+c] + 5); }
+  }
+  const near = new Set(), cov = [];
+  R.forEach((r, ri) => {
+    if (r.type !== 'aa' && r.type !== 'nuc') return;
+    for (let a = r.a0; a < r.a1; a++) {
+      const x = P[a*3], y = P[a*3+1], z = P[a*3+2];
+      if (x < lo[0] || y < lo[1] || z < lo[2] || x > hi[0] || y > hi[1] || z > hi[2]) continue;
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+        const l = grid.get(key(x + i * cell, y + j * cell, z + k * cell)); if (!l) continue;
+        for (const b of l) { const d2 = dist2(P, a, b);
+          if (d2 < 25) near.add(ri);
+          if (d2 < 3.8 && !METAL.has(m.E[a]) && !METAL.has(m.E[b])) cov.push([a, b]); }
+      }
+    }
+  });
+  const atoms = [], pairs = [], list = [...near].sort((a, b) => a - b);
+  for (const ri of list) {
+    const r = R[ri], at = []; for (let a = r.a0; a < r.a1; a++) at.push(a);
+    atoms.push(...at); bondsWithin(m, at, pairs);
+    const nx = R[ri + 1];
+    if (near.has(ri + 1) && nx.chain === r.chain) {
+      if (r.c >= 0 && nx.n >= 0 && dist2(P, r.c, nx.n) < 3) pairs.push([r.c, nx.n]);
+      if (r.o3 >= 0 && nx.p >= 0 && dist2(P, r.o3, nx.p) < 3.2) pairs.push([r.o3, nx.p]);
+    }
+  }
+  const g = ballStick(m, pairs, atoms, POCKET_C, .2, .14);
+  if (cov.length) g.add(ballStick(m, cov, [], LIG_C, .2, .15)); // ligação covalente ligante–proteína
+  g.userData.n = list.length;
+  return g;
+}
+
+function buildSpace(m) {
+  const P = m.P, list = [], coarse = m.nAtoms > 25000;
+  for (let ri = 0; ri < m.res.length; ri++) {
+    const r = m.res[ri]; if (r.type === 'water' || r.type === 'skip') continue;
+    const lig = r.type === 'lig' || r.type === 'ion';
+    if (coarse && !lig) { // uma esfera por resíduo: leve o bastante para o Quest
+      let x = 0, y = 0, z = 0; for (let a = r.a0; a < r.a1; a++) { x += P[a*3]; y += P[a*3+1]; z += P[a*3+2]; }
+      const n = r.a1 - r.a0; list.push({ x:x / n, y:y / n, z:z / n, r:r.type === 'nuc' ? 3.6 : 3, res:ri }); continue;
+    }
+    for (let a = r.a0; a < r.a1; a++) {
+      const el = m.E[a], [x, y, z] = xyz(P, a);
+      const byRes = el === 'C' && !lig;
+      list.push({ x, y, z, r:VDW[el] || 1.6, c:byRes ? null : elCol(el, lig ? LIG_C : null), res:byRes ? ri : -1 });
+    }
+  }
+  const g = new THREE.Group(); g.add(spheres(list, geoSphLow)); g.userData.coarse = coarse; return g;
+}
+
+/* ---------------- cores ---------------- */
+const SSC = { H:new THREE.Color('#ff5d8f'), E:new THREE.Color('#ffd23f'), C:new THREE.Color('#d3e4ea'), N:new THREE.Color('#5ec8f2') };
+const PLDDT = [[90, '#0053d6'], [70, '#65cbf3'], [50, '#ffdb13'], [-1, '#ff7d45']].map(([t, c]) => [t, new THREE.Color(c)]);
+const chainCol = (ci, out) => out.setHSL((.55 + ci * .618034) % 1, .62, .6, THREE.SRGBColorSpace);
+const BLO = new THREE.Color('#3b6fd8'), BMID = new THREE.Color('#f2f5f7'), BHI = new THREE.Color('#e0413a');
+
+function computeColors(m, mode) {
+  const R = m.res, rc = m.resCol, c = new THREE.Color();
+  let bl = 0, bh = 1;
+  if (mode === 'b' && !m.isAF) {
+    const v = []; for (const r of R) if (r.type === 'aa' || r.type === 'nuc') v.push(m.B[r.ca >= 0 ? r.ca : r.a0]);
+    v.sort((a, b) => a - b); bl = v[Math.floor(v.length * .05)] ?? 0; bh = v[Math.floor(v.length * .95)] ?? 1; if (bh <= bl) bh = bl + 1;
+  }
+  for (const ch of m.chains) {
+    const n = ch.res.length;
+    ch.res.forEach((ri, j) => {
+      const r = R[ri];
+      if (mode === 'chain') chainCol(ch.ci, c);
+      else if (mode === 'rainbow') c.setHSL(.68 * (1 - j / Math.max(n - 1, 1)), .78, .56, THREE.SRGBColorSpace);
+      else if (mode === 'ss') c.copy(r.type === 'nuc' ? SSC.N : SSC[r.ss]);
+      else {
+        const b = m.B[r.ca >= 0 ? r.ca : r.a0];
+        if (m.isAF) c.copy(PLDDT.find(([t]) => b > t)[1]);
+        else { const t = Math.min(Math.max((b - bl) / (bh - bl), 0), 1); t < .5 ? c.lerpColors(BLO, BMID, t * 2) : c.lerpColors(BMID, BHI, t * 2 - 1); }
+      }
+      rc[ri*3] = c.r; rc[ri*3+1] = c.g; rc[ri*3+2] = c.b;
+    });
+  }
+  m.bRange = [bl, bh];
+}
+function paint(group, m) {
+  if (!group) return;
+  const rc = m.resCol, c = new THREE.Color();
+  group.traverse(o => {
+    if (o.isInstancedMesh) {
+      const res = o.userData.res; let any = false;
+      for (let i = 0; i < res.length; i++) if (res[i] >= 0) { c.fromArray(rc, res[i] * 3); o.setColorAt(i, c); any = true; }
+      if (any) o.instanceColor.needsUpdate = true;
+    } else if (o.isMesh && o.userData.vr) {
+      const vr = o.userData.vr, col = o.geometry.attributes.color, arr = col.array;
+      for (let v = 0; v < vr.length; v++) { const k = vr[v] * 3; arr[v*3] = rc[k]; arr[v*3+1] = rc[k+1]; arr[v*3+2] = rc[k+2]; }
+      col.needsUpdate = true;
+    }
+  });
+}
+
+/* ---------------- estado e interface ---------------- */
+let M = null, source = 'pdb', repMode = 'cartoon', colMode = 'chain', lastId = '';
+const built = {};
+const REP_L = { cartoon:'Cartoon', pocket:'Cartoon + bolso do ligante', space:'Esferas (vdW)' };
+const COL_L = { chain:'Por cadeia', rainbow:'Arco-íris N→C', ss:'Estrutura secundária', b:'pLDDT / B-fator' };
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+
+function clearMol() { for (const k in built) { built[k]?.traverse(o => { if (o.geometry && o.geometry !== geoCyl && o.geometry !== geoSph && o.geometry !== geoSphLow) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); }); mol.remove(built[k]); delete built[k]; } }
+
+function setRep(r, cycling) {
+  if (!M) return;
+  if (r === 'pocket' && !M.drug.length) r = cycling ? 'space' : 'cartoon';
+  repMode = r; ui.rep.value = r;
+  const need = r === 'space' ? ['space'] : r === 'pocket' ? ['cartoon', 'pocket'] : ['cartoon'];
+  for (const k of need) if (!(k in built)) {
+    built[k] = k === 'cartoon' ? buildCartoon(M) : k === 'pocket' ? buildPocket(M) : buildSpace(M);
+    if (built[k]) { mol.add(built[k]); paint(built[k], M); }
+  }
+  for (const k in built) if (built[k]) built[k].visible = need.includes(k);
+  drawPanel();
+}
+function setColor(c) {
+  if (!M) return;
+  colMode = c; ui.col.value = c;
+  computeColors(M, c);
+  for (const k in built) paint(built[k], M);
+  legend(); drawPanel();
+}
+function legend() {
+  if (!M) { ui.legend.innerHTML = ''; return; }
+  const sw = (c, t) => `<span><i style="background:${c}"></i>${esc(t)}</span>`;
+  const hex = c => '#' + c.getHexString();
+  let h = '';
+  if (colMode === 'ss') h = sw('#ff5d8f', 'Hélice') + sw('#ffd23f', 'Fita β') + sw('#d3e4ea', 'Alça') + (M.chains.some(c => c.nNuc) ? sw('#5ec8f2', 'Ácido nucleico') : '');
+  else if (colMode === 'b' && M.isAF) h = sw('#0053d6', 'pLDDT > 90') + sw('#65cbf3', '70–90') + sw('#ffdb13', '50–70') + sw('#ff7d45', '< 50');
+  else if (colMode === 'b') h = `<span>B-fator ${M.bRange[0].toFixed(0)} <i class="grad" style="background:linear-gradient(90deg,#3b6fd8,#f2f5f7,#e0413a)"></i>${M.bRange[1].toFixed(0)}</span>`;
+  else if (colMode === 'rainbow') h = `<span>N-terminal <i class="grad" style="background:linear-gradient(90deg,hsl(245,78%,56%),hsl(160,78%,56%),hsl(60,78%,56%),hsl(0,78%,56%))"></i>C-terminal</span>`;
+  else { const c = new THREE.Color(); const seen = new Set(); let n = 0;
+    for (const ch of M.chains) { if (seen.has(ch.label) || n >= 12) continue; seen.add(ch.label); n++; chainCol(ch.ci, c); h += sw(hex(c), 'Cadeia ' + ch.label); }
+    if (M.chains.length > n) h += `<span>+${M.chains.length - n}</span>`; }
+  if (M.res.some(r => r.type === 'lig')) h += sw('#3ee089', 'Carbono do ligante');
+  ui.legend.innerHTML = h;
+}
+
+function fitDesktop() {
+  camera.fov = 42; camera.updateProjectionMatrix();
+  if (!M) return;
+  mol.position.copy(HOME); mol.quaternion.identity(); mol.scale.setScalar(.3 / M.R);
+  const v = THREE.MathUtils.degToRad(camera.fov), hz = 2 * Math.atan(Math.tan(v / 2) * camera.aspect);
+  const d = .3 * 1.12 / Math.sin(Math.min(v, hz) / 2);
+  camera.position.set(HOME.x, HOME.y, HOME.z + d); controls.target.copy(HOME); controls.update();
+}
+
+function progress(got, total) {
+  ui.bar.style.width = total ? Math.min(100, got / total * 100) + '%' : '35%';
+  ui.stats.textContent = 'Baixando… ' + (got / 1048576).toFixed(1).replace('.', ',') + ' MB' + (total ? ' de ' + (total / 1048576).toFixed(1).replace('.', ',') + ' MB' : '');
+}
+async function fetchText(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(r.status === 404 ? 'não encontrado' : 'erro HTTP ' + r.status);
+  const total = +r.headers.get('Content-Length') || 0;
+  if (!r.body) return r.text();
+  const rd = r.body.getReader(), parts = []; let got = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; progress(got, total); }
+  let blob = new Blob(parts);
+  if (url.endsWith('.gz')) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+  return blob.text();
+}
+
+let loadTok = 0;
+async function load(kind, id, file) {
+  const tok = ++loadTok;
+  const asm = ui.asm.checked && kind === 'pdb';
+  ui.title.textContent = 'Carregando ' + (file ? file.name : id) + '…'; ui.stats.textContent = ''; ui.bar.style.width = '8%'; ui.legend.innerHTML = '';
+  try {
+    let text, format = 'cif', title = '', isAF = false, label = id;
+    if (kind === 'pdb') {
+      if (!/^([0-9][A-Z0-9]{3}|PDB_[0-9A-Z]{8})$/.test(id)) throw new Error('código PDB inválido (4 caracteres, ex.: 6LU7)');
+      try { text = await fetchText(`https://files.rcsb.org/download/${id}${asm ? '-assembly1' : ''}.cif`); }
+      catch (e) { if (e.message === 'não encontrado' && !asm) throw new Error('estrutura não encontrada no PDB');
+        text = await fetchText(`https://www.ebi.ac.uk/pdbe/entry-files/download/${id.toLowerCase()}_updated.cif`); }
+    } else if (kind === 'af') {
+      if (!/^[A-Z0-9]{6,10}$/.test(id)) throw new Error('use um código UniProt, ex.: P04637');
+      const r = await fetch(`https://alphafold.ebi.ac.uk/api/prediction/${id}`);
+      if (!r.ok) throw new Error(r.status === 404 ? 'sem modelo no AlphaFold DB para ' + id : 'erro HTTP ' + r.status);
+      const info = (await r.json())[0];
+      title = [info.uniprotDescription, info.gene && '(' + info.gene + ')', info.organismScientificName && '· ' + info.organismScientificName].filter(Boolean).join(' ');
+      text = await fetchText(info.cifUrl || info.pdbUrl);
+      isAF = true; label = 'AF-' + id;
+    } else {
+      let blob = file;
+      if (/\.gz$/i.test(file.name)) blob = await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+      text = await blob.text(); label = file.name.replace(/\.(gz)$/i, '').replace(/\.(cif|mmcif|pdb|ent)$/i, '');
+    }
+    if (kind !== 'pdb') format = text.includes('_atom_site.') ? 'cif' : 'pdb';
+    if (tok !== loadTok) return;
+    ui.stats.textContent = 'Montando a estrutura…'; ui.bar.style.width = '92%';
+    await new Promise(r => setTimeout(r, 30));
+    const head = text.slice(0, 30000);
+    const m = finalize(format === 'cif' ? parseCIF(text, asm) : parsePDB(text, false), format === 'pdb');
+    m.isAF = isAF || /_ma_qa_metric_local|ALPHAFOLD/i.test(head);
+    m.id = label; m.title = title || m.title || label;
+    clearMol(); M = m; lastId = id;
+    colMode = m.isAF ? 'b' : m.chains.length > 1 ? 'chain' : 'rainbow';
+    computeColors(m, colMode); ui.col.value = colMode;
+    fitDesktop();
+    setRep(m.drug.length && m.nAtoms < 80000 ? 'pocket' : 'cartoon');
+    legend();
+    const labels = [...new Set(m.chains.map(c => c.label))];
+    const ligs = [...new Set(m.drug.map(r => r.pep ? 'peptídeo (cadeia ' + r.pep + ')' : r.resn))];
+    ui.title.innerHTML = `<span id="id">${esc(label)}</span> ${esc(m.title)}`;
+    ui.stats.innerHTML = [`${fmt(labels.length)} ${labels.length === 1 ? 'cadeia' : 'cadeias'}`, `${fmt(m.nAtoms)} átomos`,
+      ligs.length ? `ligantes: <b>${esc(ligs.slice(0, 5).join(', '))}${ligs.length > 5 ? '…' : ''}</b>` : 'sem ligante orgânico',
+      m.nAtoms > 120000 ? 'estrutura grande: no Quest prefira o cartoon' : ''].filter(Boolean).join(' · ');
+    if (kind !== 'file') store.set('vrmol:last', JSON.stringify({ kind, id }));
+    ui.bar.style.width = '100%'; setTimeout(() => ui.bar.style.width = '0', 400);
+    updateXRButtons();
+  } catch (e) {
+    if (tok !== loadTok) return;
+    console.error(e);
+    ui.bar.style.width = '0';
+    ui.title.textContent = 'Não foi possível carregar ' + (file ? file.name : id);
+    ui.stats.textContent = /Failed to fetch|NetworkError|Load failed/.test(e.message) ? 'Falha de rede. Verifique a conexão do Quest e tente de novo.' : e.message;
+  }
+}
+
+/* ---------------- painel em VR ---------------- */
+const pc = document.createElement('canvas'); pc.width = 1024; pc.height = 560;
+const ptex = new THREE.CanvasTexture(pc); ptex.colorSpace = THREE.SRGBColorSpace; ptex.anisotropy = 4;
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(.5, .5 * 560 / 1024), new THREE.MeshBasicMaterial({ map:ptex, transparent:true }));
+panel.visible = false; scene.add(panel);
+function drawPanel() {
+  const x = pc.getContext('2d'), W = pc.width, H = pc.height;
+  x.clearRect(0, 0, W, H);
+  x.fillStyle = 'rgba(6,34,46,.9)'; x.beginPath(); x.roundRect(4, 4, W - 8, H - 8, 36); x.fill();
+  x.strokeStyle = '#1c4d61'; x.lineWidth = 3; x.stroke();
+  x.fillStyle = '#ff2e7e'; x.font = '600 40px Inter, sans-serif'; x.fillText(M ? M.id : 'Proteínas em VR', 44, 74);
+  x.fillStyle = '#dff1f7'; x.font = '500 34px "Space Grotesk", Inter, sans-serif';
+  const words = (M ? M.title : '').split(/\s+/); let line = '', y = 124, lines = 0;
+  for (const w of words) { const t = line ? line + ' ' + w : w;
+    if (x.measureText(t).width > W - 88) { x.fillText(line, 44, y); y += 42; line = w; if (++lines === 2) { line += ' …'; break; } } else line = t; }
+  if (line && lines < 3) x.fillText(line, 44, y);
+  x.fillStyle = '#97bccb'; x.font = '400 28px Inter, sans-serif';
+  x.fillText(`${REP_L[repMode]} · ${COL_L[colMode]}`, 44, 262);
+  const rows = [['Gatilho, grip ou pinça', 'segura, move e gira'], ['Duas mãos', 'muda o tamanho'], ['Analógico', 'tamanho e rotação'],
+    ['A · B', 'recentralizar · cor'], ['X · Y', 'representação · painel']];
+  x.font = '600 26px Inter, sans-serif';
+  rows.forEach(([k, v], i) => { x.fillStyle = '#ff2e7e'; x.fillText(k, 44, 330 + i * 42); x.fillStyle = '#dff1f7'; x.font = '400 26px Inter, sans-serif'; x.fillText(v, 390, 330 + i * 42); x.font = '600 26px Inter, sans-serif'; });
+  ptex.needsUpdate = true;
+}
+
+/* ---------------- WebXR: controles e mãos ---------------- */
+const cmf = new XRControllerModelFactory(), hmf = new XRHandModelFactory();
+const UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1);
+const inputs = [0, 1].map(i => {
+  const ctrl = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i), hand = renderer.xr.getHand(i);
+  grip.add(cmf.createControllerModel(grip)); hand.add(hmf.createHandModel(hand, 'mesh'));
+  scene.add(ctrl, grip, hand);
+  const st = { ctrl, grip, hand, isHand:false, holds:0, src:null };
+  ctrl.addEventListener('connected', e => { st.src = e.data; st.isHand = !!e.data.hand; });
+  ctrl.addEventListener('disconnected', () => { st.src = null; st.holds = 0; regrab(); });
+  const down = () => { st.holds++; if (st.holds === 1) regrab(); };
+  const up = () => { if (!st.holds) return; st.holds = 0; regrab(); };
+  ctrl.addEventListener('selectstart', down); ctrl.addEventListener('selectend', up);
+  ctrl.addEventListener('squeezestart', down); ctrl.addEventListener('squeezeend', up);
+  return st;
+});
+function poseOf(st, out) {
+  if (st.isHand) {
+    // punho: estável enquanto os dedos fecham a pinça
+    const w = st.hand.joints && st.hand.joints['wrist'];
+    if (w && w.visible) return out.copy(w.matrix);
+  } else if (st.grip.visible) return out.copy(st.grip.matrix);
+  return out.copy(st.ctrl.matrix);
+}
+let grabMode = 0;
+const gOff = new THREE.Matrix4(), P1 = new THREE.Matrix4(), P2 = new THREE.Matrix4(), tmpM = new THREE.Matrix4();
+const g2 = { m0:new THREE.Vector3(), v0:new THREE.Vector3(), d0:1, pos0:new THREE.Vector3(), q0:new THREE.Quaternion(), s0:1 };
+const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), vm = new THREE.Vector3(), vv = new THREE.Vector3(), dq = new THREE.Quaternion();
+const held = () => inputs.filter(s => s.holds > 0 && s.src);
+const sLim = s => M ? Math.min(Math.max(s, .02 / M.R), 8 / M.R) : s;
+function regrab() {
+  const h = held(); grabMode = Math.min(h.length, 2);
+  mol.updateMatrix();
+  if (grabMode === 1) { poseOf(h[0], P1); gOff.copy(P1).invert().multiply(mol.matrix); }
+  else if (grabMode === 2) {
+    poseOf(h[0], P1); poseOf(h[1], P2); v1.setFromMatrixPosition(P1); v2.setFromMatrixPosition(P2);
+    g2.m0.addVectors(v1, v2).multiplyScalar(.5); g2.v0.subVectors(v2, v1); g2.d0 = Math.max(g2.v0.length(), .01); g2.v0.normalize();
+    g2.pos0.copy(mol.position); g2.q0.copy(mol.quaternion); g2.s0 = mol.scale.x;
+  }
+}
+function updateGrab() {
+  const h = held();
+  if (Math.min(h.length, 2) !== grabMode) regrab();
+  if (grabMode === 1) { poseOf(h[0], P1); tmpM.multiplyMatrices(P1, gOff); tmpM.decompose(mol.position, mol.quaternion, mol.scale); }
+  else if (grabMode === 2) {
+    poseOf(h[0], P1); poseOf(h[1], P2); v1.setFromMatrixPosition(P1); v2.setFromMatrixPosition(P2);
+    vm.addVectors(v1, v2).multiplyScalar(.5); vv.subVectors(v2, v1); const d = Math.max(vv.length(), .01); vv.normalize();
+    const s = sLim(g2.s0 * d / g2.d0), k = s / g2.s0;
+    dq.setFromUnitVectors(g2.v0, vv);
+    mol.quaternion.copy(dq).multiply(g2.q0);
+    mol.position.copy(g2.pos0).sub(g2.m0).applyQuaternion(dq).multiplyScalar(k).add(vm);
+    mol.scale.setScalar(s);
+  }
+}
+const prevBtn = {};
+function pollPads(dt) {
+  const ses = renderer.xr.getSession(); if (!ses) return;
+  const xrCam = renderer.xr.getCamera(), right = new THREE.Vector3().setFromMatrixColumn(xrCam.matrixWorld, 0).normalize();
+  for (const src of ses.inputSources) {
+    const gp = src.gamepad; if (!gp || src.hand) continue;
+    const h = src.handedness, ax = gp.axes, dz = v => Math.abs(v) < .15 ? 0 : v;
+    const x = dz(ax.length >= 4 ? ax[2] : ax[0] || 0), y = dz(ax.length >= 4 ? ax[3] : ax[1] || 0);
+    if (!grabMode && M) {
+      if (x) mol.rotateOnWorldAxis(UP, x * dt * 2.2);
+      if (y && h === 'right') mol.scale.setScalar(sLim(mol.scale.x * Math.exp(-y * dt * 1.6)));
+      if (y && h === 'left') mol.rotateOnWorldAxis(right, y * dt * 2.2);
+    }
+    const b4 = !!gp.buttons[4]?.pressed, b5 = !!gp.buttons[5]?.pressed, pv = prevBtn[h] || {};
+    if (b4 && !pv.b4) h === 'right' ? placeInFront() : setRep(['cartoon', 'pocket', 'space'][(['cartoon', 'pocket', 'space'].indexOf(repMode) + 1) % 3], true);
+    if (b5 && !pv.b5) h === 'right' ? setColor(['chain', 'rainbow', 'ss', 'b'][(['chain', 'rainbow', 'ss', 'b'].indexOf(colMode) + 1) % 4]) : (panel.visible = !panel.visible);
+    prevBtn[h] = { b4, b5 };
+  }
+}
+function placeInFront() {
+  if (!M) return;
+  const xrCam = renderer.xr.getCamera(), hp = new THREE.Vector3(), hq = new THREE.Quaternion(), hs = new THREE.Vector3();
+  xrCam.matrixWorld.decompose(hp, hq, hs);
+  const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(hq); dir.y = 0;
+  if (dir.lengthSq() < 1e-4) dir.set(0, 0, -1); dir.normalize();
+  if (hp.y < .3) hp.y = 1.5;
+  mol.position.copy(hp).addScaledVector(dir, .62); mol.position.y = hp.y - .1;
+  mol.quaternion.setFromAxisAngle(UP, Math.atan2(-dir.x, -dir.z)); mol.scale.setScalar(.27 / M.R);
+  panel.position.copy(hp).addScaledVector(dir, .55); panel.position.y = hp.y - .5;
+  panel.lookAt(hp);
+  grabMode = 0; regrab();
+}
+
+let pendingPlace = 0, session = null;
+renderer.xr.addEventListener('sessionstart', () => {
+  session = renderer.xr.getSession();
+  const ar = session.environmentBlendMode && session.environmentBlendMode !== 'opaque';
+  scene.background = ar ? null : BG; floor.visible = !ar;
+  controls.enabled = false; panel.visible = true; drawPanel(); pendingPlace = 6;
+});
+renderer.xr.addEventListener('sessionend', () => {
+  session = null; scene.background = null; floor.visible = false; panel.visible = false; controls.enabled = true;
+  inputs.forEach(s => s.holds = 0); grabMode = 0; resize(); fitDesktop(); updateXRButtons();
+});
+
+let xrOK = { vr:false, ar:false };
+async function checkXR() {
+  if (!navigator.xr) { ui.xrnote.textContent = 'Este navegador não tem WebXR. Abra esta página no navegador do Quest 3 para entrar em VR; aqui você vê a prévia 3D.'; return; }
+  try { xrOK.vr = await navigator.xr.isSessionSupported('immersive-vr'); } catch {}
+  try { xrOK.ar = await navigator.xr.isSessionSupported('immersive-ar'); } catch {}
+  ui.xrnote.textContent = xrOK.vr ? (xrOK.ar ? 'Pronto: VR e passthrough disponíveis.' : 'Pronto para VR.') : (window.isSecureContext ? 'Nenhum headset de VR detectado neste navegador.' : 'O modo VR precisa de HTTPS. Hospede a página em um endereço https://.');
+  updateXRButtons();
+}
+function updateXRButtons() { ui.vr.disabled = !xrOK.vr || !M; ui.ar.disabled = !xrOK.ar || !M; }
+async function enterXR(mode) {
+  if (session) { session.end(); return; }
+  try {
+    const s = await navigator.xr.requestSession(mode, { optionalFeatures:mode === 'immersive-vr' ? ['local-floor', 'bounded-floor', 'hand-tracking', 'layers'] : ['local-floor', 'hand-tracking'] });
+    await renderer.xr.setSession(s);
+  } catch (e) { ui.xrnote.textContent = 'Não foi possível iniciar: ' + e.message; }
+}
+ui.vr.onclick = () => enterXR('immersive-vr');
+ui.ar.onclick = () => enterXR('immersive-ar');
+
+/* ---------------- laço de desenho ---------------- */
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), .05);
+  if (renderer.xr.isPresenting) {
+    if (pendingPlace && --pendingPlace === 0) placeInFront();
+    updateGrab(); pollPads(dt);
+  } else controls.update();
+  renderer.render(scene, camera);
+});
+
+/* ---------------- eventos da página ---------------- */
+const EX = [
+  { s:'pdb', id:'6LU7', t:'Mpro SARS-CoV-2 + inibidor N3' }, { s:'pdb', id:'1HSG', t:'Protease do HIV + inibidor' },
+  { s:'pdb', id:'4HHB', t:'Hemoglobina' }, { s:'pdb', id:'1BNA', t:'DNA em hélice B' },
+  { s:'pdb', id:'1AON', t:'GroEL–GroES' }, { s:'pdb', id:'3J92', t:'Complexo RQC no 60S (grande)' },
+  { s:'af', id:'P04637', t:'p53 humana · AlphaFold' } ];
+ui.ex.innerHTML = EX.map((e, i) => `<button type="button" data-i="${i}"><b>${esc(e.id)}</b><span>${esc(e.t)}</span></button>`).join('');
+ui.ex.onclick = e => { const b = e.target.closest('button'); if (!b) return; const x = EX[+b.dataset.i]; setSource(x.s); ui.q.value = x.id; load(x.s, x.id); };
+function setSource(s) {
+  source = s;
+  for (const b of document.querySelectorAll('#src button')) b.setAttribute('aria-pressed', b.dataset.s === s);
+  ui.byid.hidden = s === 'file'; ui.byfile.hidden = s !== 'file'; ui.asmrow.hidden = s !== 'pdb';
+  ui.qlbl.textContent = s === 'af' ? 'Código UniProt' : 'Código PDB'; ui.q.placeholder = s === 'af' ? 'ex.: P04637' : 'ex.: 6LU7';
+}
+$('#src').onclick = e => { const b = e.target.closest('button'); if (b) setSource(b.dataset.s); };
+$('#form').onsubmit = e => { e.preventDefault(); const id = ui.q.value.trim().toUpperCase(); if (id) load(source, id); };
+ui.asm.onchange = () => { if (M && lastId && source === 'pdb') load('pdb', lastId); };
+ui.file.onchange = () => { const f = ui.file.files[0]; if (f) load('file', f.name, f); };
+ui.rep.onchange = () => setRep(ui.rep.value);
+ui.col.onchange = () => setColor(ui.col.value);
+
+resize(); checkXR();
+let start = { kind:'pdb', id:'6LU7' };
+try { const s = JSON.parse(store.get('vrmol:last')); if (s && s.id && (s.kind === 'pdb' || s.kind === 'af')) start = s; } catch {}
+setSource(start.kind); ui.q.value = start.id; load(start.kind, start.id);
+window.__vrmol = { get M() { return M; }, load, setRep, setColor, mol, renderer, scene, camera, inputs, regrab, updateGrab, placeInFront };
+}
+</script>
+</body>
+</html>

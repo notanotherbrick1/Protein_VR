@@ -1,0 +1,1199 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>WAC em VR — cromatografia de afinidade fraca</title>
+<meta name="claude:search" content="Simulador 3D e WebXR de cromatografia de afinidade fraca (WAC) para o Meta Quest 3. Uma proteína-alvo com dois bolsões fica imobilizada em esferas de sílica dentro de uma coluna; uma biblioteca de compostos é injetada, passa por ciclos de associação e dissociação e elui com tempos de retenção que dependem da afinidade. Mostra cromatogramas por composto, fator de retenção k′ e KD estimado, com coluna controle e competidor de sítio.">
+<style>
+:root{color-scheme:dark;--bg:#0d1626;--ink:#e8eef6;--mut:#9fb3c8;--acc:#ff5c8a}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+body{display:flex;flex-direction:column}
+#stage{position:relative;flex:1;min-height:0;overflow:hidden}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;padding:10px 14px;background:var(--bg);border-bottom:1px solid #1f2f48;z-index:2}
+#bar h1{font-size:18px;line-height:1.2;margin:0;font-weight:700}
+#bar h1 span{display:block;font-size:13px;font-weight:400;color:var(--mut)}
+.xr{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{font:inherit;color:var(--ink);background:#1b2b44;border:1px solid #33507a;border-radius:10px;padding:8px 14px;min-height:44px;cursor:pointer}
+button:hover{background:#243a5c}button:focus-visible{outline:2px solid #8fd3ff;outline-offset:2px}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
+button:disabled{opacity:.45;cursor:not-allowed}
+#msg{flex-basis:100%;margin:0;font-size:13px;color:var(--mut)}
+.hud{position:absolute;display:flex;flex-direction:column;gap:8px;z-index:1}
+#hudL{left:12px;bottom:12px;width:min(42vw,580px)}
+#hudR{right:12px;top:12px;width:min(31vw,450px);max-height:calc(100% - 24px);overflow:auto}
+.hud .box{display:flex;flex-direction:column;gap:6px}
+.hud .box.closed canvas{display:none}
+.hud canvas{width:100%;height:auto;border-radius:12px;display:block}
+.hud .tg{align-self:flex-start;min-height:34px;padding:4px 12px;font-size:13px;background:#0d1626cc}
+#tip{position:fixed;pointer-events:none;background:#08111fee;border:1px solid #33507a;border-radius:10px;padding:8px 10px;font-size:13px;max-width:340px;display:none;white-space:pre-line;z-index:3}
+#load{position:fixed;inset:0;display:grid;place-items:center;font-size:16px;color:var(--mut);z-index:4;background:var(--bg)}
+@media (max-width:760px){#hudL{width:calc(100% - 24px)}#hudR{width:calc(100% - 24px)}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="load">Carregando o simulador de WAC…</div>
+<header id="bar">
+  <h1>WAC em VR<span>cromatografia de afinidade fraca — simulação molecular</span></h1>
+  <div class="xr"><button id="bVR" class="pri" disabled>Entrar em VR</button><button id="bAR" disabled>Realidade mista</button></div>
+  <p id="msg"></p>
+</header>
+<main id="stage">
+<aside id="hudL" class="hud"><div class="box" id="bxP"><button class="tg" data-h="bxP">Painel</button><canvas id="cvPanel" width="1600" height="1000"></canvas></div></aside>
+<aside id="hudR" class="hud"><div class="box" id="bxC"><button class="tg" data-h="bxC">Cromatograma</button><canvas id="cvChrom" width="1600" height="900"></canvas></div><div class="box" id="bxR"><button class="tg" data-h="bxR">Resultados</button><canvas id="cvRes" width="1600" height="900"></canvas></div></aside>
+</main>
+<div id="tip"></div>
+<script>
+window.addEventListener('error',e=>{const m=document.getElementById('msg');if(m)m.textContent='Erro: '+(e.message||e);});
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+
+/* ===================== Motor cinético da WAC (sem dependências) ===================== */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+
+const CFG = {
+  // geometria (metros, coordenadas locais da coluna; eixo da coluna = x)
+  L: 5.0, xIn: -2.5, xOut: 2.5, R: 0.42, xInj: -3.3, xDet: 3.55,
+  // cromatografia
+  t0: 12.0,            // s — tempo de passagem da fase móvel (sem obstáculos)
+  P: 400,              // µM — concentração efetiva de sítios ativos na coluna
+  // cinética (desacelerada para ficar visível)
+  rc: 0.08,            // m — raio de captura de um bolsão
+  k1: 6.0,             // s^-1 por bolsão ao alcance (tentativa de associação)
+  kaEff: 2.36,         // s^-1 — taxa efetiva de associação (calibrada na geometria fixa)
+  k1NS: 15.0, kaEffNS: 1.04, kNS: 1.2,  // adsorção inespecífica à matriz
+  theta: 0.8, kIoff: 1.5,             // competidor do sítio A: ocupação e koff
+  t0eff: 13.2,         // s — t0 observado típico (calibrado), usado se o marcador não for injetado
+  // movimento
+  tau: 0.4, sigLat: 0.08, sigAx: 0.04, kick: 0.3, refr: 0.12,
+  // injeção
+  nPer: 80, injDur: 1.0, inletDur: 0.5, outletDur: 0.5, loadDepth: 0.3,
+  // tamanhos
+  rProt: 0.03, protOff: 0.024, rMol: 0.012,
+  bRmin: 0.06, bRmax: 0.078, bGap: 0.075, nBeads: 190, protPerBead: 7,
+  chX: -0.6, chR: 0.25,  // câmara de observação sem esferas (ponto de vista “Interior”)
+  h: 0.07, seed: 20261214, maxSub: 0.02,
+};
+CFG.u = CFG.L / CFG.t0;
+
+const COMPOUNDS = [
+  { key: 't0', name: 'Marcador t₀',    short: 't₀', site: null, KD: null, color: '#cfd5de', tpl: 'marker' },
+  { key: 'A1', name: 'Fragmento A1',   short: 'A1', site: 'A',  KD: 3000, color: '#ffd166', tpl: 'f3' },
+  { key: 'A2', name: 'Fragmento A2',   short: 'A2', site: 'A',  KD: 500,  color: '#f4a261', tpl: 'r5' },
+  { key: 'A3', name: 'Ligante A3',     short: 'A3', site: 'A',  KD: 60,   color: '#e63946', tpl: 'r6s' },
+  { key: 'B1', name: 'Fragmento B1',   short: 'B1', site: 'B',  KD: 1000, color: '#8ee3f5', tpl: 't4' },
+  { key: 'B2', name: 'Ligante B2',     short: 'B2', site: 'B',  KD: 150,  color: '#3a86ff', tpl: 'r5s' },
+  { key: 'NS', name: 'Inespecífico NS', short: 'NS', site: 'M', KD: null, color: '#9be564', tpl: 'chain' },
+];
+
+function _qrot(q, v) { // rotaciona v pelo quatérnio q=[x,y,z,w]
+  const [qx, qy, qz, qw] = q, [vx, vy, vz] = v;
+  const tx = 2 * (qy * vz - qz * vy), ty = 2 * (qz * vx - qx * vz), tz = 2 * (qx * vy - qy * vx);
+  return [vx + qw * tx + (qy * tz - qz * ty), vy + qw * ty + (qz * tx - qx * tz), vz + qw * tz + (qx * ty - qy * tx)];
+}
+function _cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+function _norm(a) { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
+
+class WACSim {
+  constructor(cfg, comps) {
+    this.cfg = cfg; this.C = comps; this.nC = comps.length;
+    const g = mulberry32(cfg.seed); this.rng = mulberry32(cfg.seed + 977);
+    this._beads(g); this._prots(g); this._grid();
+    const N = this.N = this.nC * cfg.nPer;
+    this.pos = new Float32Array(3 * N); this.vel = new Float32Array(3 * N);
+    this.from = new Float32Array(3 * N); this.to = new Float32Array(3 * N);
+    this.cid = new Uint8Array(N); this.st = new Uint8Array(N); this.site = new Int32Array(N).fill(-1);
+    this.tA = new Float32Array(N); this.dwell = new Float32Array(N); this.capT = new Float32Array(N); this.rf = new Float32Array(N);
+    this.spawn = new Float32Array(N); this.tOut = new Float32Array(N).fill(-1);
+    this.ev = new Uint16Array(N); this.tFree = new Float32Array(N); this.tBound = new Float32Array(N);
+    for (let i = 0; i < N; i++) this.cid[i] = Math.floor(i / cfg.nPer);
+    this.sType = comps.map(c => c.site === 'A' ? 0 : c.site === 'B' ? 1 : c.site === 'M' ? 2 : -1);
+    this.occ = new Int32Array(this.nPk).fill(-1);       // -1 livre, -2 bloqueado (competidor), >=0 molécula
+    this.blocked = []; this.blkIdx = new Int32Array(this.nPk).fill(-1);
+    this.near = new Int32Array(512);
+    this.mode = 'active'; this.competitor = false; this.include = comps.map(() => true);
+    this.koff = new Float64Array(this.nC); this.kinetics();
+    this.onDetect = null;
+    this.clear();
+  }
+  kinetics() {
+    const c = this.cfg;
+    this.C.forEach((cp, k) => {
+      if (cp.site === 'A' || cp.site === 'B') this.koff[k] = c.kaEff * cp.KD / c.P; // k' = ka/koff = P/KD
+      else if (cp.site === 'M') this.koff[k] = c.kaEffNS / c.kNS;
+      else this.koff[k] = 0;
+    });
+  }
+  gauss() { let u = 0; while (u === 0) u = this.rng(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.283185307 * this.rng()); }
+
+  // ---------- construção da fase estacionária ----------
+  _beads(g) {
+    const c = this.cfg, B = [];
+    let tries = 0;
+    while (B.length < c.nBeads && tries < 400000) {
+      tries++;
+      const r = c.bRmin + (c.bRmax - c.bRmin) * g();
+      const x = c.xIn + 0.14 + r + (c.L - 0.28 - 2 * r) * g();
+      const rm = c.R - r - 0.035, rr = rm * Math.sqrt(g()), ph = 6.2831853 * g();
+      const y = rr * Math.cos(ph), z = rr * Math.sin(ph);
+      let ok = Math.hypot(x - c.chX, y, z) > r + c.chR;
+      for (let k = 0; k < B.length && ok; k++) {
+        const b = B[k], dx = b.x - x; if (dx > 0.4 || dx < -0.4) continue;
+        const m = b.r + r + c.bGap;
+        if (dx * dx + (b.y - y) ** 2 + (b.z - z) ** 2 < m * m) { ok = false; break; }
+      }
+      if (ok) B.push({ x, y, z, r });
+    }
+    this.nB = B.length;
+    this.bx = new Float32Array(B.map(b => b.x)); this.by = new Float32Array(B.map(b => b.y));
+    this.bz = new Float32Array(B.map(b => b.z)); this.br = new Float32Array(B.map(b => b.r));
+  }
+  _prots(g) {
+    const c = this.cfg, P = [];
+    for (let b = 0; b < this.nB; b++) {
+      const u1 = g(), u2 = g(), u3 = g();
+      const q = [Math.sqrt(1 - u1) * Math.sin(6.2832 * u2), Math.sqrt(1 - u1) * Math.cos(6.2832 * u2), Math.sqrt(u1) * Math.sin(6.2832 * u3), Math.sqrt(u1) * Math.cos(6.2832 * u3)];
+      const n = c.protPerBead;
+      for (let k = 0; k < n; k++) {
+        const zf = 1 - 2 * (k + 0.5) / n, rr = Math.sqrt(1 - zf * zf), th = 2.399963 * k;
+        const d = _norm(_qrot(q, [rr * Math.cos(th), zf, rr * Math.sin(th)]));
+        const dist = this.br[b] + c.protOff;
+        const px = this.bx[b] + d[0] * dist, py = this.by[b] + d[1] * dist, pz = this.bz[b] + d[2] * dist;
+        if (Math.hypot(py, pz) > c.R - c.rProt * 0.7) continue;
+        if (px < c.xIn + 0.06 || px > c.xOut - 0.06) continue;
+        let ok = true;
+        for (let o = 0; o < this.nB && ok; o++) {
+          if (o === b) continue; const dx = this.bx[o] - px; if (dx > 0.3 || dx < -0.3) continue;
+          const m = this.br[o] + c.rProt * 0.9;
+          if (dx * dx + (this.by[o] - py) ** 2 + (this.bz[o] - pz) ** 2 < m * m) ok = false;
+        }
+        for (let o = 0; o < P.length && ok; o++) {
+          const p = P[o].c, dx = p[0] - px; if (dx > 0.1 || dx < -0.1) continue;
+          if (dx * dx + (p[1] - py) ** 2 + (p[2] - pz) ** 2 < (1.9 * c.rProt) ** 2) ok = false;
+        }
+        if (!ok) continue;
+        const a = Math.abs(d[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+        let t1 = _norm(_cross(a, d)); const tb = _cross(d, t1), ps = 6.2831853 * g(), cs = Math.cos(ps), sn = Math.sin(ps);
+        t1 = _norm([t1[0] * cs + tb[0] * sn, t1[1] * cs + tb[1] * sn, t1[2] * cs + tb[2] * sn]);
+        const t2 = _cross(t1, d);
+        P.push({ c: [px, py, pz], n: d, t1, t2 });
+      }
+    }
+    const nP = this.nP = P.length; this.nPk = 2 * nP;
+    this.pc = new Float32Array(3 * nP); this.pn = new Float32Array(3 * nP); this.pt1 = new Float32Array(3 * nP); this.pt2 = new Float32Array(3 * nP);
+    this.pkPos = new Float32Array(6 * nP); this.pkDir = new Float32Array(6 * nP);
+    P.forEach((p, i) => {
+      for (let a = 0; a < 3; a++) { this.pc[3 * i + a] = p.c[a]; this.pn[3 * i + a] = p.n[a]; this.pt1[3 * i + a] = p.t1[a]; this.pt2[3 * i + a] = p.t2[a]; }
+      const dA = _norm([0.75 * p.t1[0] + 0.66 * p.n[0], 0.75 * p.t1[1] + 0.66 * p.n[1], 0.75 * p.t1[2] + 0.66 * p.n[2]]);
+      const dB = _norm([-0.75 * p.t1[0] + 0.66 * p.n[0], -0.75 * p.t1[1] + 0.66 * p.n[1], -0.75 * p.t1[2] + 0.66 * p.n[2]]);
+      [dA, dB].forEach((d, s) => {
+        const j = 2 * i + s;
+        for (let a = 0; a < 3; a++) { this.pkDir[3 * j + a] = d[a]; this.pkPos[3 * j + a] = p.c[a] + d[a] * c.rProt * 0.72; }
+      });
+    });
+  }
+  _grid() {
+    const c = this.cfg, h = c.h;
+    this.gx0 = c.xIn - 0.2; this.gy0 = -c.R - 0.03; this.gz0 = this.gy0;
+    this.nx = Math.ceil((c.L + 0.4) / h); this.ny = Math.ceil((2 * c.R + 0.06) / h); this.nz = this.ny;
+    const nCell = this.nx * this.ny * this.nz, hd = h * 0.8661;
+    const mk = () => Array.from({ length: nCell }, () => []);
+    const LA = mk(), LB = mk(), LBd = mk(), LP = mk();
+    const add = (Lst, idx, x, y, z, rad) => {
+      const R2 = (rad + hd) ** 2, e = rad + hd;
+      const i0 = Math.max(0, Math.floor((x - e - this.gx0) / h)), i1 = Math.min(this.nx - 1, Math.floor((x + e - this.gx0) / h));
+      const j0 = Math.max(0, Math.floor((y - e - this.gy0) / h)), j1 = Math.min(this.ny - 1, Math.floor((y + e - this.gy0) / h));
+      const k0 = Math.max(0, Math.floor((z - e - this.gz0) / h)), k1 = Math.min(this.nz - 1, Math.floor((z + e - this.gz0) / h));
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (let k = k0; k <= k1; k++) {
+        const cx = this.gx0 + (i + 0.5) * h, cy = this.gy0 + (j + 0.5) * h, cz = this.gz0 + (k + 0.5) * h;
+        if ((cx - x) ** 2 + (cy - y) ** 2 + (cz - z) ** 2 <= R2) Lst[(i * this.ny + j) * this.nz + k].push(idx);
+      }
+    };
+    for (let j = 0; j < this.nPk; j++) add(j % 2 ? LB : LA, j, this.pkPos[3 * j], this.pkPos[3 * j + 1], this.pkPos[3 * j + 2], c.rc);
+    for (let b = 0; b < this.nB; b++) add(LBd, b, this.bx[b], this.by[b], this.bz[b], this.br[b] + c.rMol + 0.06);
+    for (let p = 0; p < this.nP; p++) add(LP, p, this.pc[3 * p], this.pc[3 * p + 1], this.pc[3 * p + 2], c.rProt + c.rMol);
+    const csr = Lst => {
+      const off = new Int32Array(nCell + 1); let n = 0;
+      for (let q = 0; q < nCell; q++) { off[q] = n; n += Lst[q].length; } off[nCell] = n;
+      const d = new Int32Array(n); let m = 0; for (const a of Lst) for (const v of a) d[m++] = v;
+      return [off, d];
+    };
+    [this.aOff, this.aL] = csr(LA); [this.bOff, this.bL] = csr(LB);
+    [this.dOff, this.dL] = csr(LBd); [this.pOff, this.pL] = csr(LP);
+  }
+  _cell(x, y, z) {
+    const h = this.cfg.h;
+    let i = Math.floor((x - this.gx0) / h), j = Math.floor((y - this.gy0) / h), k = Math.floor((z - this.gz0) / h);
+    i = i < 0 ? 0 : i >= this.nx ? this.nx - 1 : i; j = j < 0 ? 0 : j >= this.ny ? this.ny - 1 : j; k = k < 0 ? 0 : k >= this.nz ? this.nz - 1 : k;
+    return (i * this.ny + j) * this.nz + k;
+  }
+
+  // ---------- controle da corrida ----------
+  clear() {
+    this.st.fill(0); this.t = 0; this.running = false; this.finished = false; this.nAlive = 0;
+    this.el = this.C.map(() => []); this.evSum = new Float64Array(this.nC); this.nInj = new Int32Array(this.nC);
+    for (let j = 0; j < this.nPk; j++) if (this.occ[j] >= 0) this.occ[j] = -1;
+  }
+  setMode(m) {
+    this.mode = m; this.clear();
+    this.occ.fill(-1); this.blocked.length = 0; this.blkIdx.fill(-1);
+  }
+  inject() {
+    const c = this.cfg, g = this.rng;
+    this.clear(); this.running = true;
+    for (let i = 0; i < this.N; i++) {
+      const k = this.cid[i];
+      if (!this.include[k]) continue;
+      this.st[i] = 1; this.nInj[k]++; this.nAlive++;
+      this.spawn[i] = g() * c.injDur;
+      const rr = (c.R - 0.05) * Math.sqrt(g()), ph = 6.2831853 * g(), i3 = 3 * i;
+      this.to[i3] = c.xIn + 0.03 + g() * c.loadDepth; this.to[i3 + 1] = rr * Math.cos(ph); this.to[i3 + 2] = rr * Math.sin(ph);
+      this.pos[i3] = c.xInj; this.pos[i3 + 1] = 0; this.pos[i3 + 2] = 0;
+      this.vel[i3] = this.vel[i3 + 1] = this.vel[i3 + 2] = 0;
+      this.ev[i] = 0; this.tFree[i] = 0; this.tBound[i] = 0; this.tOut[i] = -1; this.site[i] = -1; this.rf[i] = 0;
+    }
+    if (this.nAlive === 0) { this.running = false; }
+  }
+  advance(dt) {
+    if (!this.running || this.finished) return;
+    const n = Math.max(1, Math.ceil(dt / this.cfg.maxSub)), h = dt / n;
+    for (let k = 0; k < n && !this.finished; k++) this.step(h);
+  }
+  step(dt) {
+    this.t += dt;
+    if (this.mode === 'active' && (this.competitor || this.blocked.length)) this._competitor(dt);
+    const st = this.st, N = this.N;
+    for (let i = 0; i < N; i++) {
+      const s = st[i];
+      if (s === 3) this._free(i, dt);
+      else if (s === 4) this._bound(i, dt);
+      else if (s === 1) { if (this.t >= this.spawn[i]) { st[i] = 2; this.tA[i] = 0; } }
+      else if (s === 2) this._inlet(i, dt);
+      else if (s === 5) this._outlet(i, dt);
+    }
+  }
+  _competitor(dt) {
+    const c = this.cfg, o = this.occ, r = this.rng;
+    const pOff = 1 - Math.exp(-c.kIoff * dt);
+    const pOn = this.competitor ? 1 - Math.exp(-c.kIoff * c.theta / (1 - c.theta) * dt) : 0;
+    for (let p = 0; p < this.nP; p++) {
+      const j = 2 * p, v = o[j];
+      if (v === -2) { if (r() < pOff) { o[j] = -1; this._unblk(j); } }
+      else if (v === -1 && pOn > 0 && r() < pOn) { o[j] = -2; this._blk(j); }
+    }
+  }
+  _blk(j) { this.blkIdx[j] = this.blocked.length; this.blocked.push(j); }
+  _unblk(j) { const k = this.blkIdx[j], last = this.blocked.pop(); if (last !== j) { this.blocked[k] = last; this.blkIdx[last] = k; } this.blkIdx[j] = -1; }
+
+  _inlet(i, dt) {
+    const c = this.cfg, i3 = 3 * i, P = this.pos, T = this.to;
+    this.tA[i] += dt; const s = this.tA[i] / c.inletDur;
+    if (s >= 1) { P[i3] = T[i3]; P[i3 + 1] = T[i3 + 1]; P[i3 + 2] = T[i3 + 2]; this.st[i] = 3; return; }
+    const ax = c.xInj + 0.18, bx = c.xIn - 0.06;
+    if (s < 0.65) { const u = s / 0.65; P[i3] = ax + (bx - ax) * u; P[i3 + 1] = 0; P[i3 + 2] = 0; }
+    else { const u = (s - 0.65) / 0.35, e = u * (2 - u); P[i3] = bx + (T[i3] - bx) * e; P[i3 + 1] = T[i3 + 1] * e; P[i3 + 2] = T[i3 + 2] * e; }
+  }
+  _outlet(i, dt) {
+    const c = this.cfg, i3 = 3 * i, P = this.pos, F = this.from;
+    this.tA[i] += dt; const s = this.tA[i] / c.outletDur;
+    if (s >= 1) {
+      this.st[i] = 6; this.nAlive--;
+      if (this.onDetect) this.onDetect(this.cid[i]);
+      if (this.nAlive <= 0) this.finished = true;
+      return;
+    }
+    const mx = c.xOut + 0.08, dx = c.xDet - 0.24;
+    if (s < 0.35) { const u = s / 0.35; P[i3] = F[i3] + (mx - F[i3]) * u; P[i3 + 1] = F[i3 + 1] * (1 - u); P[i3 + 2] = F[i3 + 2] * (1 - u); }
+    else { const u = (s - 0.35) / 0.65; P[i3] = mx + (dx - mx) * u; P[i3 + 1] = 0; P[i3 + 2] = 0; }
+  }
+  _free(i, dt) {
+    const c = this.cfg, P = this.pos, V = this.vel, i3 = 3 * i;
+    const a = dt / c.tau, sq = Math.sqrt(2 * a);
+    V[i3] += -V[i3] * a + c.sigAx * sq * this.gauss();
+    V[i3 + 1] += -V[i3 + 1] * a + c.sigLat * sq * this.gauss();
+    V[i3 + 2] += -V[i3 + 2] * a + c.sigLat * sq * this.gauss();
+    let x = P[i3], y = P[i3 + 1], z = P[i3 + 2];
+    let vx = c.u + V[i3], vy = V[i3 + 1], vz = V[i3 + 2];
+    const bx = this.bx, by = this.by, bz = this.bz, br = this.br, rM = c.rMol;
+    // desvio do escoamento ao redor da esfera mais próxima
+    let cell = this._cell(x, y, z);
+    let bestGap = 1e9, nx = 0, ny = 0, nz = 0;
+    for (let k = this.dOff[cell], e = this.dOff[cell + 1]; k < e; k++) {
+      const b = this.dL[k], dx = x - bx[b], dy = y - by[b], dz = z - bz[b];
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6, gap = d - br[b] - rM;
+      if (gap < bestGap) { bestGap = gap; nx = dx / d; ny = dy / d; nz = dz / d; }
+    }
+    if (bestGap < 0.05) {
+      const vn = vx * nx + vy * ny + vz * nz;
+      if (vn < 0) {
+        const sp = Math.sqrt(vx * vx + vy * vy + vz * vz), w = 1 - Math.max(0, bestGap) / 0.05;
+        vx -= w * vn * nx; vy -= w * vn * ny; vz -= w * vn * nz;
+        const sp2 = Math.sqrt(vx * vx + vy * vy + vz * vz);
+        if (sp2 > 1e-5) { const f = sp / sp2; vx *= f; vy *= f; vz *= f; }
+      }
+    }
+    x += vx * dt; y += vy * dt; z += vz * dt;
+    // colisões: esferas, proteínas e parede
+    cell = this._cell(x, y, z);
+    for (let k = this.dOff[cell], e = this.dOff[cell + 1]; k < e; k++) {
+      const b = this.dL[k], dx = x - bx[b], dy = y - by[b], dz = z - bz[b], m = br[b] + rM, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < m * m) { const d = Math.sqrt(d2) || 1e-6, f = m / d; x = bx[b] + dx * f; y = by[b] + dy * f; z = bz[b] + dz * f; }
+    }
+    if (this.mode === 'active') {
+      const pc = this.pc, m = c.rProt + rM;
+      for (let k = this.pOff[cell], e = this.pOff[cell + 1]; k < e; k++) {
+        const p = this.pL[k], dx = x - pc[3 * p], dy = y - pc[3 * p + 1], dz = z - pc[3 * p + 2], d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < m * m) { const d = Math.sqrt(d2) || 1e-6, f = m / d; x = pc[3 * p] + dx * f; y = pc[3 * p + 1] + dy * f; z = pc[3 * p + 2] + dz * f; }
+      }
+    }
+    const rr = Math.sqrt(y * y + z * z), rmax = c.R - rM;
+    if (rr > rmax) {
+      const f = rmax / rr; y *= f; z *= f;
+      const ux = y / rmax, uz = z / rmax, vr = V[i3 + 1] * ux + V[i3 + 2] * uz;
+      if (vr > 0) { V[i3 + 1] -= 2 * vr * ux; V[i3 + 2] -= 2 * vr * uz; }
+    }
+    if (x < c.xIn + 0.01) x = c.xIn + 0.01;
+    P[i3] = x; P[i3 + 1] = y; P[i3 + 2] = z;
+    this.tFree[i] += dt;
+    if (x >= c.xOut) { // chegou ao detector
+      const k = this.cid[i];
+      this.st[i] = 5; this.tOut[i] = this.t; this.el[k].push(this.t); this.evSum[k] += this.ev[i];
+      this.from[i3] = x; this.from[i3 + 1] = y; this.from[i3 + 2] = z; this.tA[i] = 0;
+      return;
+    }
+    if (this.rf[i] > 0) { this.rf[i] -= dt; return; }
+    const ty = this.sType[this.cid[i]];
+    if (ty === 0 || ty === 1) { if (this.mode === 'active') this._tryPocket(i, ty, cell, dt); }
+    else if (ty === 2) this._tryMatrix(i, cell, dt);
+  }
+  _tryPocket(i, ty, cell, dt) {
+    const c = this.cfg, i3 = 3 * i, x = this.pos[i3], y = this.pos[i3 + 1], z = this.pos[i3 + 2];
+    const off = ty ? this.bOff : this.aOff, L = ty ? this.bL : this.aL, K = this.pkPos, rc2 = c.rc * c.rc;
+    let n = 0;
+    for (let k = off[cell], e = off[cell + 1]; k < e; k++) {
+      const j = L[k], dx = K[3 * j] - x, dy = K[3 * j + 1] - y, dz = K[3 * j + 2] - z;
+      if (dx * dx + dy * dy + dz * dz <= rc2 && n < 512) this.near[n++] = j;
+    }
+    if (!n) return;
+    if (this.rng() >= 1 - Math.exp(-c.k1 * n * dt)) return;
+    for (let tr = 0; tr < 3; tr++) {
+      const j = this.near[(this.rng() * n) | 0], o = this.occ[j];
+      if (o === -2) return;                      // bolsão bloqueado pelo competidor
+      if (o === -1) { this._bind(i, j, K[3 * j], K[3 * j + 1], K[3 * j + 2]); return; }
+    }
+  }
+  _tryMatrix(i, cell, dt) {
+    const c = this.cfg, i3 = 3 * i, x = this.pos[i3], y = this.pos[i3 + 1], z = this.pos[i3 + 2];
+    let best = -1, bg = 1e9;
+    for (let k = this.dOff[cell], e = this.dOff[cell + 1]; k < e; k++) {
+      const b = this.dL[k], d = Math.hypot(x - this.bx[b], y - this.by[b], z - this.bz[b]), gap = d - this.br[b] - c.rMol;
+      if (gap < bg) { bg = gap; best = b; }
+    }
+    if (best < 0 || bg > 0.025) return;
+    if (this.rng() >= 1 - Math.exp(-c.k1NS * dt)) return;
+    const dx = x - this.bx[best], dy = y - this.by[best], dz = z - this.bz[best], d = Math.hypot(dx, dy, dz) || 1e-6, rr = this.br[best] + c.rMol * 0.7;
+    this._bind(i, -10 - best, this.bx[best] + dx / d * rr, this.by[best] + dy / d * rr, this.bz[best] + dz / d * rr);
+  }
+  _bind(i, j, tx, ty, tz) {
+    const i3 = 3 * i;
+    if (j >= 0) this.occ[j] = i;
+    this.site[i] = j; this.st[i] = 4; this.tA[i] = 0; this.ev[i]++;
+    this.from[i3] = this.pos[i3]; this.from[i3 + 1] = this.pos[i3 + 1]; this.from[i3 + 2] = this.pos[i3 + 2];
+    this.to[i3] = tx; this.to[i3 + 1] = ty; this.to[i3 + 2] = tz;
+    const dw = -Math.log(1 - this.rng()) / this.koff[this.cid[i]];
+    this.dwell[i] = dw; this.capT[i] = Math.min(0.12, 0.5 * dw);
+  }
+  _bound(i, dt) {
+    const i3 = 3 * i, P = this.pos, F = this.from, T = this.to;
+    this.tA[i] += dt; this.tBound[i] += dt;
+    const s = this.tA[i] / this.capT[i];
+    if (s < 1) { const e = s * s * (3 - 2 * s); P[i3] = F[i3] + (T[i3] - F[i3]) * e; P[i3 + 1] = F[i3 + 1] + (T[i3 + 1] - F[i3 + 1]) * e; P[i3 + 2] = F[i3 + 2] + (T[i3 + 2] - F[i3 + 2]) * e; }
+    else { P[i3] = T[i3]; P[i3 + 1] = T[i3 + 1]; P[i3 + 2] = T[i3 + 2]; }
+    if (this.tA[i] >= this.dwell[i]) this._release(i);
+  }
+  _release(i) {
+    const c = this.cfg, i3 = 3 * i, j = this.site[i], P = this.pos, V = this.vel;
+    let nx, ny, nz, px, py, pz;
+    if (j >= 0) {
+      this.occ[j] = -1;
+      nx = this.pkDir[3 * j]; ny = this.pkDir[3 * j + 1]; nz = this.pkDir[3 * j + 2];
+      const d = c.rProt * 0.28 + c.rMol + 0.006;
+      px = this.pkPos[3 * j] + nx * d; py = this.pkPos[3 * j + 1] + ny * d; pz = this.pkPos[3 * j + 2] + nz * d;
+    } else {
+      const b = -10 - j, dx = this.to[i3] - this.bx[b], dy = this.to[i3 + 1] - this.by[b], dz = this.to[i3 + 2] - this.bz[b], d = Math.hypot(dx, dy, dz) || 1e-6;
+      nx = dx / d; ny = dy / d; nz = dz / d; const r = this.br[b] + c.rMol + 0.006;
+      px = this.bx[b] + nx * r; py = this.by[b] + ny * r; pz = this.bz[b] + nz * r;
+    }
+    P[i3] = px; P[i3 + 1] = py; P[i3 + 2] = pz;
+    V[i3] = nx * c.kick; V[i3 + 1] = ny * c.kick; V[i3 + 2] = nz * c.kick;
+    this.rf[i] = c.refr; this.st[i] = 3; this.site[i] = -1;
+  }
+  stats() {
+    const nC = this.nC, inK = new Int32Array(nC), bK = new Int32Array(nC);
+    let inCol = 0, out = 0, tot = 0;
+    for (let i = 0; i < this.N; i++) {
+      const s = this.st[i]; if (!s) continue; tot++;
+      if (s >= 5) out++; else if (s >= 2) { inCol++; inK[this.cid[i]]++; if (s === 4) bK[this.cid[i]]++; }
+    }
+    return { tot, inCol, out, inK, bK };
+  }
+}
+
+
+const $ = id => document.getElementById(id);
+const msg = t => { $('msg').textContent = t; };
+
+/* ===================== Renderizador, cena, câmera ===================== */
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.domElement.id = 'gl';
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const stage = $('stage');
+renderer.setSize(stage.clientWidth, stage.clientHeight);
+renderer.xr.enabled = true;
+stage.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+const BG = new THREE.Color(0x0d1626);
+scene.background = BG;
+const FOG = new THREE.Fog(0x0d1626, 11, 30);
+scene.fog = FOG;
+const camera = new THREE.PerspectiveCamera(58, stage.clientWidth / stage.clientHeight, 0.01, 90);
+const rig = new THREE.Group(); scene.add(rig); rig.add(camera);
+function overview() { // enquadra a coluna conforme a proporção da janela
+  const t = new THREE.Vector3(0.7, 0.55, -0.2), dir = new THREE.Vector3(0, 1.6, 6.3).normalize();
+  const th = camera.aspect * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), d = Math.max(6.5, 3.0 / th);
+  return [t.clone().addScaledVector(dir, d), t];
+}
+const CAM0 = overview();
+camera.position.copy(CAM0[0]);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.copy(CAM0[1]); controls.enableDamping = true; controls.dampingFactor = 0.08;
+controls.minDistance = 0.12; controls.maxDistance = 16; controls.update();
+
+scene.add(new THREE.HemisphereLight(0xdcecff, 0x1b2436, 1.7));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(2.5, 6, 4); scene.add(sun);
+const back = new THREE.DirectionalLight(0x8fb8ff, 0.9); back.position.set(-4, 2, -5); scene.add(back);
+
+const sky = (() => {
+  const g = new THREE.SphereGeometry(45, 32, 16), p = g.attributes.position, col = [];
+  const top = new THREE.Color(0x050a13), hor = new THREE.Color(0x1d3052), bot = new THREE.Color(0x0a0f19), c = new THREE.Color();
+  for (let i = 0; i < p.count; i++) { const y = p.getY(i) / 45; if (y > 0) c.copy(hor).lerp(top, Math.pow(y, 0.55)); else c.copy(hor).lerp(bot, Math.min(1, -y * 5)); col.push(c.r, c.g, c.b); }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
+  m.renderOrder = -10; return m;
+})();
+scene.add(sky);
+
+function canvasTex(cv, rep) { const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep[0], rep[1]); } return t; }
+const floor = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
+  x.fillStyle = '#111b2b'; x.fillRect(0, 0, 256, 256); x.strokeStyle = '#26385a'; x.lineWidth = 3; x.strokeRect(0, 0, 256, 256);
+  x.strokeStyle = '#18253b'; x.lineWidth = 1; for (let i = 64; i < 256; i += 64) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i, 256); x.moveTo(0, i); x.lineTo(256, i); x.stroke(); }
+  const m = new THREE.Mesh(new THREE.CircleGeometry(13, 72), new THREE.MeshLambertMaterial({ map: canvasTex(c, [26, 26]) }));
+  m.rotation.x = -Math.PI / 2; return m;
+})();
+scene.add(floor);
+
+/* ===================== Simulação ===================== */
+const sim = new WACSim(CFG, COMPOUNDS);
+const NPER = CFG.nPer, R = CFG.R, L = CFG.L, Y0 = 1.15;
+const app = new THREE.Group(); app.position.set(0, Y0, 0); scene.add(app);
+const cols = COMPOUNDS.map(c => new THREE.Color(c.color));
+
+/* ---------- textos 3D ---------- */
+const FONT = 'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
+function rr(x, X, Y, W, H, r) { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + W, Y, X + W, Y + H, r); x.arcTo(X + W, Y + H, X, Y + H, r); x.arcTo(X, Y + H, X, Y, r); x.arcTo(X, Y, X + W, Y, r); x.closePath(); }
+function txt(x, s, X, Y, o = {}) { x.font = `${o.weight || 500} ${o.size || 30}px ${FONT}`; x.fillStyle = o.color || '#e8eef6'; x.textAlign = o.align || 'left'; x.textBaseline = o.base || 'alphabetic'; x.fillText(s, X, Y); }
+function dot(x, X, Y, r, c) { x.beginPath(); x.arc(X, Y, r, 0, 6.2832); x.fillStyle = c; x.fill(); }
+function label3D(text, size = 0.07, color = '#e8eef6') {
+  const fs = 64, c = document.createElement('canvas'), x = c.getContext('2d');
+  x.font = `600 ${fs}px ${FONT}`; c.width = Math.ceil(x.measureText(text).width + fs * 0.9); c.height = Math.ceil(fs * 1.55);
+  rr(x, 0, 0, c.width, c.height, fs * 0.4); x.fillStyle = 'rgba(8,16,30,0.78)'; x.fill();
+  txt(x, text, fs * 0.45, c.height / 2 + 3, { size: fs, weight: 600, color, base: 'middle' });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(size * c.width / c.height, size), new THREE.MeshBasicMaterial({ map: canvasTex(c), transparent: true, toneMapped: false, depthWrite: false }));
+  return m;
+}
+
+/* ---------- coluna, conexões, injetor e detector ---------- */
+const glass = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.012, R + 0.012, L, 64, 1, true),
+  new THREE.MeshPhongMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.1, shininess: 90, specular: 0x9bbbe0, side: THREE.DoubleSide, depthWrite: false }));
+glass.rotation.z = Math.PI / 2; glass.renderOrder = 2; app.add(glass);
+const steel = new THREE.MeshPhongMaterial({ color: 0x8d99a8, shininess: 70, specular: 0xbbbbbb });
+const ringGeo = new THREE.TorusGeometry(R + 0.014, 0.008, 8, 64);
+for (let k = 0; k <= 5; k++) { const r = new THREE.Mesh(ringGeo, steel); r.rotation.y = Math.PI / 2; r.position.x = CFG.xIn + k; app.add(r); }
+for (const sx of [-1, 1]) {
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.05, R + 0.05, 0.1, 48), steel);
+  cap.rotation.z = Math.PI / 2; cap.position.x = sx * (L / 2 + 0.05); app.add(cap);
+  const frit = new THREE.Mesh(new THREE.CircleGeometry(R + 0.005, 48), new THREE.MeshLambertMaterial({ color: 0xdfe7ef, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
+  frit.rotation.y = Math.PI / 2; frit.position.x = sx * (L / 2 - 0.002); app.add(frit);
+}
+const tubeMat = new THREE.MeshPhongMaterial({ color: 0xcfe8ff, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide });
+function tube(x0, x1) { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, x1 - x0, 16, 1, true), tubeMat); m.rotation.z = Math.PI / 2; m.position.x = (x0 + x1) / 2; app.add(m); }
+tube(CFG.xInj + 0.15, CFG.xIn - 0.1); tube(CFG.xOut + 0.1, CFG.xDet - 0.22);
+const inj = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshPhongMaterial({ color: 0x2b3f5f, shininess: 40 }));
+inj.position.x = CFG.xInj; app.add(inj);
+const syr = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.28, 16), new THREE.MeshPhongMaterial({ color: 0xdde8f5, transparent: true, opacity: 0.7 }));
+syr.position.set(CFG.xInj, 0.29, 0); app.add(syr);
+const detMat = new THREE.MeshPhongMaterial({ color: 0x2b3f5f, shininess: 40, emissive: 0x000000 });
+const det = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.38, 0.38), detMat); det.position.x = CFG.xDet; app.add(det);
+const lInj = label3D('Injetor · biblioteca', 0.075); lInj.position.set(CFG.xInj, 0.55, 0); app.add(lInj);
+const lDet = label3D('Detector (MS)', 0.075); lDet.position.set(CFG.xDet, 0.36, 0); app.add(lDet);
+const lCol = label3D('Coluna WAC — proteína-alvo imobilizada em esferas de sílica', 0.085); lCol.position.set(0, R + 0.2, 0); app.add(lCol);
+const lFlow = label3D('fluxo da fase móvel  ⟶', 0.06, '#8fd3ff'); lFlow.position.set(-1.6, R + 0.09, 0.05); app.add(lFlow);
+// suportes até o chão
+const postGeo = new THREE.CylinderGeometry(0.025, 0.025, 1, 12), posts = [];
+for (const px of [-1.7, 1.7]) {
+  const p = new THREE.Mesh(postGeo, steel), base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.02, 28), steel);
+  const clamp = new THREE.Mesh(new THREE.TorusGeometry(R + 0.03, 0.018, 8, 48), steel); clamp.rotation.y = Math.PI / 2; clamp.position.x = px;
+  p.position.x = px; base.position.x = px; app.add(p, base, clamp); posts.push({ p, base });
+}
+function updatePosts() { const s = app.scale.x, len = Y0 / s - R - 0.03; for (const { p, base } of posts) { p.scale.y = len; p.position.y = -(R + 0.03) - len / 2; base.position.y = -Y0 / s + 0.01; } }
+updatePosts();
+
+/* ---------- esferas de sílica ---------- */
+const porTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'), r = mulberry32(5);
+  x.fillStyle = '#f2f5f8'; x.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1500; i++) { x.fillStyle = `rgba(80,100,128,${0.12 + r() * 0.3})`; x.beginPath(); x.arc(r() * 256, r() * 256, 0.8 + r() * 3.2, 0, 7); x.fill(); }
+  return canvasTex(c, [3, 2]);
+})();
+const beadMat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: porTex });
+const beadMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 28, 18), beadMat, sim.nB);
+{
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3();
+  for (let b = 0; b < sim.nB; b++) { q.setFromEuler(new THREE.Euler(b * 1.7, b * 2.3, b * 0.9)); m.compose(v.set(sim.bx[b], sim.by[b], sim.bz[b]), q, s.setScalar(sim.br[b])); beadMesh.setMatrixAt(b, m); }
+}
+app.add(beadMesh);
+
+/* ---------- proteínas com dois bolsões (A laranja, B ciano) ---------- */
+function proteinGeometry(r) {
+  let g = new THREE.IcosahedronGeometry(r, 2); g.deleteAttribute('uv'); g.deleteAttribute('normal'); g = mergeVertices(g);
+  const p = g.attributes.position, v = new THREE.Vector3();
+  const dA = new THREE.Vector3(0.75, 0.66, 0).normalize(), dB = new THREE.Vector3(-0.75, 0.66, 0).normalize();
+  const cBody = new THREE.Color(0xb3a3ec), cA = new THREE.Color(0xff9f1c), cB = new THREE.Color(0x2ec4e6), c = new THREE.Color(), col = [];
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i).normalize();
+    const n1 = Math.sin(v.x * 5.1 + 1.3) * Math.sin(v.y * 4.3 + 0.7) * Math.sin(v.z * 5.7 + 2.1), n2 = Math.sin(v.x * 9.7 + v.y * 3.1) * Math.cos(v.z * 8.3 + v.x * 2.2);
+    const wA = Math.exp(-((v.angleTo(dA) / 0.5) ** 2)), wB = Math.exp(-((v.angleTo(dB) / 0.5) ** 2));
+    const rad = r * (1 + 0.1 * n1 + 0.05 * n2) * (1 - 0.4 * wA - 0.4 * wB);
+    p.setXYZ(i, v.x * rad, v.y * rad, v.z * rad);
+    c.copy(cBody).lerp(cA, Math.min(1, wA * 1.7)).lerp(cB, Math.min(1, wB * 1.7)); col.push(c.r, c.g, c.b);
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals(); return g;
+}
+const protMesh = new THREE.InstancedMesh(proteinGeometry(CFG.rProt), new THREE.MeshLambertMaterial({ vertexColors: true }), sim.nP);
+{
+  const m = new THREE.Matrix4(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (let p = 0; p < sim.nP; p++) {
+    a.fromArray(sim.pt1, 3 * p); b.fromArray(sim.pn, 3 * p); c.fromArray(sim.pt2, 3 * p);
+    m.makeBasis(a, b, c).setPosition(sim.pc[3 * p], sim.pc[3 * p + 1], sim.pc[3 * p + 2]); protMesh.setMatrixAt(p, m);
+  }
+}
+app.add(protMesh);
+
+/* ---------- moléculas (bola e bastão) ---------- */
+const ringT = (n, rad, r = 0.0072) => { const a = [], b = []; for (let k = 0; k < n; k++) { const t = k / n * 6.2832; a.push([Math.cos(t) * rad, Math.sin(t) * rad, 0, r]); b.push([k, (k + 1) % n]); } return { a, b }; };
+const TPL = {
+  marker: { a: [[0, 0, 0, .0088], [.0165, .004, 0, .0074], [-.0095, .0138, 0, .0074]], b: [[0, 1], [0, 2]] },
+  f3: { a: [[0, 0, 0, .0082], [.0162, .006, 0, .0076], [-.0158, .0055, .004, .0076]], b: [[0, 1], [0, 2]] },
+  t4: { a: [[0, 0, 0, .0086], [.0155, .006, 0, .0072], [-.0078, .006, .0134, .0072], [-.0078, .006, -.0134, .0072]], b: [[0, 1], [0, 2], [0, 3]] },
+  r5: ringT(5, .0135),
+  r5s: (() => { const t = ringT(5, .0135); t.a.push([.0295, 0, 0, .0078]); t.b.push([0, 5]); return t; })(),
+  r6s: (() => { const t = ringT(6, .0155); t.a.push([.0315, 0, 0, .008]); t.b.push([0, 6]); t.a.push([-.0315, 0, .004, .007]); t.b.push([3, 7]); return t; })(),
+  chain: { a: [0, 1, 2, 3, 4, 5].map(k => [(k - 2.5) * .0136, (k % 2) * .0085 - .004, 0, .0072]), b: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5]] },
+  comp: { a: [[0, 0, 0, .0085], [.0155, .004, 0, .0072], [-.008, .0135, 0, .0072]], b: [[0, 1], [0, 2]] },
+};
+function molGeo(t, detail) {
+  const parts = [], A = new THREE.Vector3(), B = new THREE.Vector3(), D = new THREE.Vector3(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  for (const [x, y, z, r] of t.a) { const g = new THREE.IcosahedronGeometry(r, detail); g.translate(x, y, z); parts.push(g); }
+  for (const [i, j] of t.b) {
+    A.fromArray(t.a[i]); B.fromArray(t.a[j]); D.subVectors(B, A); const len = D.length();
+    const g = new THREE.CylinderGeometry(0.0026, 0.0026, len, 6, 1, true).toNonIndexed();
+    g.applyQuaternion(q.setFromUnitVectors(up, D.normalize())); g.translate((A.x + B.x) / 2, (A.y + B.y) / 2, (A.z + B.z) / 2); parts.push(g);
+  }
+  const m = mergeGeometries(parts, false); m.computeBoundingBox(); const c = m.boundingBox.getCenter(new THREE.Vector3()); m.translate(-c.x, -c.y, -c.z); return m;
+}
+const molMeshes = COMPOUNDS.map((c, k) => {
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: cols[k].clone().multiplyScalar(0.22) });
+  const m = new THREE.InstancedMesh(molGeo(TPL[c.tpl], 1), mat, NPER); m.frustumCulled = false;
+  for (let q = 0; q < NPER; q++) { m.setMatrixAt(q, new THREE.Matrix4().makeScale(0, 0, 0)); m.setColorAt(q, cols[k]); }
+  app.add(m); return m;
+});
+const compMesh = new THREE.InstancedMesh(molGeo(TPL.comp, 0), new THREE.MeshLambertMaterial({ color: 0xff4fd8, emissive: 0x4a0038 }), sim.nP);
+compMesh.frustumCulled = false; compMesh.count = 0; app.add(compMesh);
+
+// orientação aleatória e giro de cada molécula livre
+const mq = new Float32Array(4 * sim.N), mw = new Float32Array(3 * sim.N);
+{ const r = mulberry32(99); for (let i = 0; i < sim.N; i++) { const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(r() * 6, r() * 6, r() * 6)); q.toArray(mq, 4 * i); const a = new THREE.Vector3(r() - .5, r() - .5, r() - .5).normalize().multiplyScalar(1 + 2 * r()); a.toArray(mw, 3 * i); } }
+
+// rastro e marcador da molécula acompanhada
+const TRN = 200, trailPos = new Float32Array(TRN * 3), trailGeo = new THREE.BufferGeometry();
+trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
+const trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }));
+trail.frustumCulled = false; trail.visible = false; app.add(trail);
+const halo = new THREE.Mesh(new THREE.IcosahedronGeometry(0.036, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.75 }));
+halo.visible = false; app.add(halo);
+let trailN = 0, trailAcc = 0;
+
+/* ===================== Estado da interface ===================== */
+const UI = { speed: 2, paused: false, beads: 'solid', scale: 1, hl: -1, track: -1 };
+const SPEEDS = [0.5, 1, 2, 4, 8];
+let run = null, prev = null; const ctrlK = {};
+let detPulse = 0; const detCol = new THREE.Color();
+sim.onDetect = k => { detPulse = 1; detCol.copy(cols[k]); };
+
+const fmtKD = v => v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1).replace('.', ',') + ' mM' : Math.round(v) + ' µM';
+const fmt = (v, d) => v.toFixed(d).replace('.', ',');
+const subOf = c => c.site === 'A' || c.site === 'B' ? `sítio ${c.site} · KD ${fmtKD(c.KD)}` : c.site === 'M' ? 'adsorve na sílica (inespecífico)' : 'não se liga · marca t₀';
+const condStr = () => (sim.mode === 'active' ? 'coluna ativa' : 'coluna controle') + (sim.competitor ? ' + competidor do sítio A' : ' · sem competidor');
+
+function computeResults() {
+  const S = sim, rows = []; let t0 = CFG.t0eff, t0src = 'estimado';
+  const n0 = S.nInj[0], m0 = S.el[0];
+  if (n0 > 0 && m0.length >= Math.ceil(n0 / 2)) { t0 = m0[Math.ceil(n0 / 2) - 1]; t0src = 'marcador'; }
+  for (let k = 0; k < S.nC; k++) {
+    const a = S.el[k], n = S.nInj[k], h = Math.ceil(n / 2), tR = n > 0 && a.length >= h ? a[h - 1] : null;
+    rows.push({ n, eluted: a.length, done: n > 0 && a.length === n, tR, kp: tR != null ? Math.max(0, (tR - t0) / t0) : null, evMean: a.length ? S.evSum[k] / a.length : 0 });
+  }
+  return { t0, t0src, rows };
+}
+function kdAp(k, r, mode) {
+  const c = COMPOUNDS[k];
+  if (c.site === 'M') return '— (matriz)';
+  if (c.site !== 'A' && c.site !== 'B') return '—';
+  if (mode !== 'active') return '— (controle)';
+  let kp = r.kp, star = '';
+  if (ctrlK[k] != null) { kp -= ctrlK[k]; star = ' *'; }
+  if (kp < 0.03) return '> 13 mM' + star;
+  return fmtKD(CFG.P / kp) + star;
+}
+
+/* ---------- painéis desenhados em canvas (servem ao DOM e ao VR) ---------- */
+class Panel {
+  constructor(cv, mw, mh, draw, overlay = false) {
+    this.cv = cv; this.x = cv.getContext('2d'); this.W = cv.width; this.H = cv.height; this.draw = draw; this.btns = []; this.hover = null;
+    this.tex = canvasTex(cv);
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(mw, mh), new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, toneMapped: false, depthWrite: false, depthTest: !overlay }));
+    if (overlay) this.mesh.renderOrder = 20;
+  }
+  redraw() { this.btns.length = 0; this.draw(this); this.tex.needsUpdate = true; }
+  at(px, py) { for (let k = this.btns.length - 1; k >= 0; k--) { const b = this.btns[k]; if (px >= b.X && px <= b.X + b.W && py >= b.Y && py <= b.Y + b.H) return b; } return null; }
+  atUV(uv) { return this.at(uv.x * this.W, (1 - uv.y) * this.H); }
+  btn(id, X, Y, W, H, label, o = {}) {
+    const b = { id, X, Y, W, H, onClick: o.onClick }; this.btns.push(b);
+    const x = this.x, hov = this.hover === id;
+    if (o.draw) { o.draw(x, hov); return b; }
+    rr(x, X, Y, W, H, 14);
+    x.fillStyle = o.on ? (hov ? '#3d82cc' : '#2f6fb3') : o.pri ? (hov ? '#ff7aa0' : '#ff5c8a') : (hov ? '#2a4366' : '#18273e'); x.fill();
+    x.lineWidth = 3; x.strokeStyle = o.on ? '#8fd3ff' : o.pri ? '#ff9ab8' : '#34507a'; x.stroke();
+    txt(x, label, X + W / 2, Y + H / 2 + 2, { size: o.size || 26, weight: o.on || o.pri ? 700 : 500, align: 'center', base: 'middle', color: '#fff' });
+    return b;
+  }
+}
+function panelBg(x, W, H) { rr(x, 3, 3, W - 6, H - 6, 28); x.fillStyle = 'rgba(9,18,33,0.96)'; x.fill(); x.lineWidth = 4; x.strokeStyle = '#2a4266'; x.stroke(); }
+const sec = (x, s, X, Y) => txt(x, s, X, Y, { size: 24, weight: 600, color: '#8fa6bf' });
+
+function drawMain(P) {
+  const x = P.x, W = P.W, H = P.H, S = sim, st = S.stats(); x.clearRect(0, 0, W, H); panelBg(x, W, H);
+  x.fillStyle = '#22324a'; x.fillRect(812, 40, 3, H - 80);
+  txt(x, 'Cromatografia de afinidade fraca', 44, 80, { size: 48, weight: 750 });
+  txt(x, 'WAC · proteína-alvo imobilizada × biblioteca de compostos', 44, 122, { size: 26, color: '#8fd3ff' });
+  P.btn('inject', 44, 150, 392, 88, '▶  Injetar biblioteca', { pri: true, size: 32, onClick: doInject });
+  P.btn('pause', 450, 150, 170, 88, UI.paused ? 'Continuar' : 'Pausar', { size: 28, onClick: togglePause });
+  P.btn('clear', 634, 150, 154, 88, 'Limpar', { size: 28, onClick: doClear });
+  const s1 = !S.running ? 'Pronto para injetar. Ajuste as condições abaixo.' :
+    `t = ${fmt(S.t, 1)} s · na coluna: ${st.inCol} · eluídas: ${st.out}/${st.tot}${S.finished ? ' · concluída' : UI.paused ? ' · pausada' : ''}`;
+  txt(x, s1, 44, 284, { size: 26, color: S.finished ? '#9be564' : '#cfe0f2' });
+  sec(x, 'Velocidade da simulação', 44, 334);
+  SPEEDS.forEach((v, k) => P.btn('sp' + k, 44 + k * 152, 350, 140, 62, (v === 0.5 ? '0,5' : v) + '×', { on: UI.speed === v, onClick: () => { UI.speed = v; main.redraw(); } }));
+  sec(x, 'Coluna (trocar reinicia a corrida)', 44, 446);
+  P.btn('mA', 44, 462, 368, 62, 'Ativa (com proteína)', { on: S.mode === 'active', onClick: () => setMode('active') });
+  P.btn('mC', 424, 462, 368, 62, 'Controle (sem proteína)', { on: S.mode === 'control', onClick: () => setMode('control') });
+  sec(x, 'Competidor do sítio A na fase móvel', 44, 558);
+  P.btn('c0', 44, 574, 368, 62, 'Desligado', { on: !S.competitor, onClick: () => setComp(false) });
+  P.btn('c1', 424, 574, 368, 62, 'Ligado (~80% dos sítios A)', { on: S.competitor, size: 24, onClick: () => setComp(true) });
+  sec(x, 'Esferas de sílica', 44, 670); sec(x, 'Tamanho do aparato', 424, 670);
+  [['solid', 'Sólidas'], ['glass', 'Vidro'], ['hidden', 'Ocultas']].forEach(([m, l], k) => P.btn('b' + m, 44 + k * 124, 686, 116, 62, l, { size: 24, on: UI.beads === m, onClick: () => setBeads(m) }));
+  [[1, '100%'], [0.5, '50%'], [0.25, '25%']].forEach(([v, l], k) => P.btn('s' + k, 424 + k * 124, 686, 116, 62, l, { size: 24, on: UI.scale === v, onClick: () => setScale(v) }));
+  sec(x, 'Ir para', 44, 782);
+  [['geral', 'Visão geral'], ['entrada', 'Entrada'], ['interior', 'Interior'], ['detector', 'Detector']].forEach(([g, l], k) => P.btn('g' + g, 44 + k * 189, 798, 177, 62, l, { size: 24, onClick: () => goPreset(g) }));
+  const hint = renderer.xr.isPresenting
+    ? ['Gatilho ou pinça: clicar · analógico esq.: andar', 'analógico dir.: girar / subir · A/X: trazer painel · B/Y: pausar']
+    : ['Arraste: orbitar · roda: zoom · clique numa molécula: acompanhar', 'Teclas: espaço pausa · I injeta'];
+  txt(x, hint[0], 44, 922, { size: 23, color: '#9fb3c8' }); txt(x, hint[1], 44, 956, { size: 23, color: '#9fb3c8' });
+
+  // coluna direita: biblioteca
+  txt(x, 'Biblioteca de compostos', 846, 80, { size: 40, weight: 700 });
+  txt(x, 'Caixa: incluir na injeção · nome: destacar na coluna', 846, 120, { size: 23, color: '#9fb3c8' });
+  let lx = 846; x.font = `500 23px ${FONT}`;
+  [['#ff9f1c', 'sítio A'], ['#2ec4e6', 'sítio B'], ['#b3a3ec', 'proteína'], ['#ff4fd8', 'competidor']].forEach(([c, l]) => { dot(x, lx + 10, 157, 10, c); txt(x, l, lx + 28, 165, { size: 23, color: '#cfe0f2' }); lx += 28 + x.measureText(l).width + 28; });
+  const y0 = 184, RH = 86;
+  COMPOUNDS.forEach((c, k) => {
+    const y = y0 + k * RH;
+    if (UI.hl === k) { rr(x, 838, y, 724, RH - 6, 14); x.fillStyle = 'rgba(143,211,255,0.12)'; x.fill(); }
+    P.btn('inc' + k, 846, y + 12, 58, 58, '', { onClick: () => { sim.include[k] = !sim.include[k]; main.redraw(); }, draw: (x, h) => {
+      rr(x, 846, y + 12, 58, 58, 10); x.fillStyle = h ? '#2a4366' : '#18273e'; x.fill(); x.lineWidth = 3; x.strokeStyle = '#4b6b96'; x.stroke();
+      if (sim.include[k]) { x.strokeStyle = '#9be564'; x.lineWidth = 7; x.lineCap = 'round'; x.beginPath(); x.moveTo(859, y + 42); x.lineTo(871, y + 55); x.lineTo(893, y + 27); x.stroke(); }
+    } });
+    P.btn('hl' + k, 914, y + 2, 430, RH - 10, '', { onClick: () => { UI.hl = UI.hl === k ? -1 : k; applyHL(); main.redraw(); }, draw: (x, h) => {
+      if (h) { rr(x, 914, y + 2, 430, RH - 10, 12); x.fillStyle = 'rgba(255,255,255,0.07)'; x.fill(); }
+      dot(x, 942, y + 40, 15, c.color); txt(x, c.name, 968, y + 38, { size: 31, weight: 700 }); txt(x, subOf(c), 968, y + 70, { size: 23, color: '#9fb3c8' });
+    } });
+    const tot = st.inK[k], b = st.bK[k], f = tot ? b / tot : 0;
+    txt(x, tot ? `ligada ${Math.round(f * 100)}%` : '—', 1358, y + 36, { size: 23, color: '#cfe0f2' });
+    rr(x, 1358, y + 50, 196, 16, 8); x.fillStyle = '#1b2b44'; x.fill();
+    if (tot && f > 0) { rr(x, 1358, y + 50, Math.max(16, 196 * f), 16, 8); x.fillStyle = c.color; x.fill(); }
+  });
+  const ty = y0 + 7 * RH + 10;
+  rr(x, 838, ty, 724, H - ty - 40, 16); x.fillStyle = 'rgba(255,255,255,0.045)'; x.fill();
+  if (UI.track >= 0) {
+    const L = describeMol(UI.track);
+    txt(x, 'Acompanhando: ' + L[0], 862, ty + 44, { size: 29, weight: 700, color: COMPOUNDS[sim.cid[UI.track]].color });
+    txt(x, L[2], 862, ty + 86, { size: 25 }); txt(x, L[3], 862, ty + 124, { size: 25, color: '#cfe0f2' });
+  } else {
+    txt(x, 'Aponte e clique numa molécula para acompanhá-la:', 862, ty + 50, { size: 25, color: '#cfe0f2' });
+    txt(x, 'rastro, estado e contagem de associações.', 862, ty + 88, { size: 25, color: '#cfe0f2' });
+  }
+}
+
+function kde(times, tmax, n) {
+  const out = new Float32Array(n), dt = tmax / (n - 1), m = times.length;
+  let mu = 0, v = 0; for (const t of times) mu += t; mu /= m; for (const t of times) v += (t - mu) ** 2;
+  const hS = m >= 5 ? 0.9 * Math.sqrt(v / (m - 1)) * Math.pow(m, -0.2) : 0; // regra de Silverman
+  for (const t of times) {
+    const h = Math.max(0.45 + 0.02 * t, hS), a = Math.max(0, Math.floor((t - 4 * h) / dt)), b = Math.min(n - 1, Math.ceil((t + 4 * h) / dt)), nm = 1 / (h * 2.5066);
+    for (let s = a; s <= b; s++) { const u = (s * dt - t) / h; out[s] += nm * Math.exp(-0.5 * u * u); }
+  }
+  return out;
+}
+function drawChrom(P) {
+  const x = P.x, W = P.W, H = P.H; x.clearRect(0, 0, W, H); panelBg(x, W, H);
+  txt(x, 'Detector (MS) — cromatograma por composto', 48, 74, { size: 44, weight: 750 });
+  const Rz = computeResults();
+  const sub = run ? `Corrida atual: ${run.cond}${run.changed ? ' (alterada)' : ''}` + (prev ? `  ·  tracejado: ${prev.cond}` : '')
+    : prev ? `Tracejado: corrida anterior (${prev.cond}).` : 'Toque em “Injetar biblioteca” para começar.';
+  txt(x, sub, 48, 116, { size: 25, color: '#9fb3c8' });
+  const X0 = 130, X1 = W - 56, Y0p = 160, Y1 = H - 130;
+  let tmax = 3 * Rz.t0, mx = 0;
+  sim.el.forEach((a, k) => { if (!a.length) return; const n = sim.nInj[k]; mx = Math.max(mx, a.length === n ? a[Math.floor(0.95 * (n - 1))] * 1.1 : a[a.length - 1]); });
+  if (run && !sim.finished) tmax = Math.max(tmax, sim.t * 1.06);
+  tmax = Math.max(tmax, mx * 1.04); if (prev) tmax = Math.max(tmax, prev.maxEl);
+  const step = [2, 5, 10, 15, 20, 30, 60, 120, 300].find(s => tmax / s <= 9) || 600;
+  x.lineWidth = 2;
+  for (let t = 0; t <= tmax + 1e-6; t += step) {
+    const px = X0 + (X1 - X0) * t / tmax; x.strokeStyle = '#1c2a40'; x.beginPath(); x.moveTo(px, Y0p); x.lineTo(px, Y1); x.stroke();
+    txt(x, String(t), px, Y1 + 36, { size: 24, color: '#9fb3c8', align: 'center' });
+  }
+  x.strokeStyle = '#4b6b96'; x.lineWidth = 3; x.beginPath(); x.moveTo(X0, Y0p); x.lineTo(X0, Y1); x.lineTo(X1, Y1); x.stroke();
+  txt(x, 'tempo após a injeção (s, tempo simulado)', (X0 + X1) / 2, Y1 + 82, { size: 26, color: '#cfe0f2', align: 'center' });
+  x.save(); x.translate(70, (Y0p + Y1) / 2); x.rotate(-Math.PI / 2); txt(x, 'sinal normalizado', 0, 0, { size: 26, color: '#cfe0f2', align: 'center' }); x.restore();
+  const nS = Math.floor((X1 - X0) / 3);
+  const cur = sim.el.map(a => a.length ? kde(a, tmax, nS) : null), old = prev ? prev.el.map(a => a.length ? kde(a, tmax, nS) : null) : [];
+  const HP = Y1 - Y0p - 78; // cada XIC normalizado pelo próprio máximo
+  const plot = (d, col, dash, alpha, lw) => { let m = 1e-9; for (let s = 0; s < nS; s++) if (d[s] > m) m = d[s]; const ys = HP / m; x.save(); x.globalAlpha = alpha; x.strokeStyle = col; x.lineWidth = lw; x.lineJoin = 'round'; x.setLineDash(dash); x.beginPath(); for (let s = 0; s < nS; s++) { const px = X0 + (X1 - X0) * s / (nS - 1), py = Y1 - d[s] * ys; s ? x.lineTo(px, py) : x.moveTo(px, py); } x.stroke(); x.restore(); };
+  old.forEach((d, k) => d && plot(d, COMPOUNDS[k].color, [12, 10], 0.45, 3));
+  cur.forEach((d, k) => d && plot(d, COMPOUNDS[k].color, [], 1, 4.5));
+  if (Rz.t0src === 'marcador') {
+    const px = X0 + (X1 - X0) * Rz.t0 / tmax; x.save(); x.setLineDash([6, 8]); x.strokeStyle = '#cfd5de'; x.lineWidth = 2; x.beginPath(); x.moveTo(px, Y0p); x.lineTo(px, Y1); x.stroke(); x.restore();
+    txt(x, 't₀ = ' + fmt(Rz.t0, 1) + ' s', px + 10, Y1 - 12, { size: 24, color: '#cfd5de' });
+  }
+  if (run && !sim.finished && sim.t < tmax) { const px = X0 + (X1 - X0) * sim.t / tmax; x.fillStyle = 'rgba(255,255,255,0.18)'; x.fillRect(px - 1, Y0p, 3, Y1 - Y0p); }
+  // rótulos numa fileira acima dos picos, com linhas-guia
+  const labs = [];
+  cur.forEach((d, k) => { if (!d || sim.el[k].length < 6) return; let sm = 0; for (let s = 1; s < nS; s++) if (d[s] > d[sm]) sm = s; labs.push({ k, px: X0 + (X1 - X0) * sm / (nS - 1) }); });
+  labs.sort((a, b) => a.px - b.px);
+  let lastX = -1e9; for (const Lb of labs) { Lb.lx = Math.max(Lb.px, lastX + 64); lastX = Lb.lx; }
+  let nextX = 1e9; for (let i = labs.length - 1; i >= 0; i--) { labs[i].lx = Math.min(labs[i].lx, nextX - 64, X1 - 24); nextX = labs[i].lx; }
+  const ly = Y0p + 34, peakY = Y1 - HP;
+  for (const Lb of labs) {
+    const col = COMPOUNDS[Lb.k].color;
+    x.save(); x.strokeStyle = col; x.globalAlpha = 0.7; x.lineWidth = 2; x.beginPath(); x.moveTo(Lb.lx, ly + 10); x.lineTo(Lb.px, peakY - 6); x.stroke(); x.restore();
+    txt(x, COMPOUNDS[Lb.k].short, Lb.lx, ly, { size: 30, weight: 800, color: col, align: 'center' });
+  }
+  if (!run && !prev) txt(x, 'Os picos aparecem aqui conforme os compostos chegam ao detector.', (X0 + X1) / 2, (Y0p + Y1) / 2, { size: 28, color: '#6f86a0', align: 'center' });
+}
+function drawRes(P) {
+  const x = P.x, W = P.W, H = P.H; x.clearRect(0, 0, W, H); panelBg(x, W, H);
+  txt(x, 'Resultados — retenção e afinidade', 48, 74, { size: 44, weight: 750 });
+  txt(x, 'k′ = (tR − t₀) / t₀        KD,ap ≈ [P]ativo / k′        [P]ativo = 400 µM de sítios na coluna', 48, 118, { size: 27, color: '#8fd3ff' });
+  const Rz = computeResults(), mode = run ? run.mode : sim.mode;
+  txt(x, `t₀ = ${fmt(Rz.t0, 1)} s (${Rz.t0src === 'marcador' ? 'medido pelo marcador' : 'estimado'})` + (run ? `  ·  ${run.cond}${run.changed ? ' (alterada)' : ''}` : '  ·  nenhuma corrida em andamento'), 48, 160, { size: 25, color: '#cfe0f2' });
+  const C = [[48, 'Composto'], [410, 'Alvo'], [545, 'KD real'], [720, 'tR (s)'], [860, 'k′'], [990, 'KD,ap estimado'], [1250, 'eventos'], [1390, 'k′ anterior']];
+  C.forEach(([X, s]) => txt(x, s, X, 214, { size: 23, weight: 700, color: '#8fa6bf' }));
+  x.fillStyle = '#2a4266'; x.fillRect(44, 228, W - 88, 3);
+  const y0 = 278, rh = 70, mut = '#7f95ad';
+  Rz.rows.forEach((r, k) => {
+    const c = COMPOUNDS[k], y = y0 + k * rh;
+    if (k % 2) { x.fillStyle = 'rgba(255,255,255,0.03)'; x.fillRect(44, y - 44, W - 88, rh); }
+    dot(x, 62, y - 10, 11, c.color); txt(x, c.name, 84, y, { size: 28, weight: 650 });
+    txt(x, c.site === 'A' || c.site === 'B' ? 'sítio ' + c.site : c.site === 'M' ? 'matriz' : '—', 410, y, { size: 28 });
+    txt(x, c.KD ? fmtKD(c.KD) : '—', 545, y, { size: 28 });
+    if (r.n === 0) txt(x, 'não injetado', 720, y, { size: 26, color: mut });
+    else if (r.tR == null) txt(x, `${Math.round(100 * r.eluted / r.n)}% eluído`, 720, y, { size: 26, color: mut });
+    else {
+      txt(x, fmt(r.tR, 1) + (r.done ? '' : '…'), 720, y, { size: 28 });
+      txt(x, k === 0 ? '≡ 0' : fmt(r.kp, 2), 860, y, { size: 28, weight: 700, color: c.color });
+      txt(x, kdAp(k, r, mode), 990, y, { size: 28, weight: 700 });
+      txt(x, c.site ? fmt(r.evMean, 0) : '0', 1250, y, { size: 28 });
+    }
+    const pr = prev && prev.rows[k];
+    txt(x, pr && pr.kp != null ? (k === 0 ? '≡ 0' : fmt(pr.kp, 2)) : '—', 1390, y, { size: 28, color: '#9fb3c8' });
+  });
+  const fy = y0 + 7 * rh + 6;
+  const notes = [
+    '* KD,ap com Δk′ = k′(ativa) − k′(controle), da última corrida completa na coluna controle sem competidor.',
+    'Competidor no sítio A: ligantes desse sítio perdem retenção (KD,ap ≈ KD·(1 + [I]/KI)); os do sítio B não mudam.',
+    'k′ < 0,2 tem erro relativo grande, como na WAC real. Eventos = associações médias por molécula; na WAC real são',
+    'milhares por molécula (koff na escala de ms) — aqui a cinética foi desacelerada para ser visível.',
+  ];
+  notes.forEach((s, i) => txt(x, s, 48, fy + i * 34, { size: 22, color: mut }));
+}
+
+const main = new Panel($('cvPanel'), 0.72, 0.45, drawMain, true);
+const chrom = new Panel($('cvChrom'), 2.3, 2.3 * 900 / 1600, drawChrom);
+const res = new Panel($('cvRes'), 2.3, 2.3 * 900 / 1600, drawRes);
+main.mesh.visible = false; scene.add(main.mesh);
+chrom.mesh.position.set(1.22, 2.4, -1.25); chrom.mesh.rotation.x = 0.12; scene.add(chrom.mesh);
+res.mesh.position.set(-1.22, 2.4, -1.25); res.mesh.rotation.x = 0.12; scene.add(res.mesh);
+const redrawAll = () => { main.redraw(); chrom.redraw(); res.redraw(); };
+
+// dica 3D (VR)
+const tipCv = document.createElement('canvas'); tipCv.width = 760; tipCv.height = 250;
+let tipLines = null;
+const tip3 = new Panel(tipCv, 0.34, 0.34 * 250 / 760, P => {
+  const x = P.x; x.clearRect(0, 0, P.W, P.H); if (!tipLines) return;
+  rr(x, 3, 3, P.W - 6, P.H - 6, 22); x.fillStyle = 'rgba(8,16,30,0.94)'; x.fill(); x.lineWidth = 3; x.strokeStyle = '#4b6b96'; x.stroke();
+  txt(x, tipLines[0], 26, 58, { size: 38, weight: 750, color: tipLines.col || '#fff' });
+  for (let i = 1; i < tipLines.length; i++) txt(x, tipLines[i], 26, 58 + i * 52, { size: 29, color: '#dbe6f2' });
+}, true);
+tip3.mesh.renderOrder = 40; tip3.mesh.visible = false; scene.add(tip3.mesh);
+
+/* ===================== Ações ===================== */
+function archive() {
+  if (!run) return;
+  const Rz = computeResults();
+  if (Rz.rows.some(r => r.eluted > 0)) {
+    let mx = 0; sim.el.forEach((a, k) => { if (!a.length) return; const n = sim.nInj[k]; mx = Math.max(mx, a.length === n ? a[Math.floor(0.95 * (n - 1))] * 1.1 : a[a.length - 1]); });
+    prev = { cond: run.cond + (run.changed ? ' (alterada)' : ''), el: sim.el.map(a => a.slice()), rows: Rz.rows, maxEl: mx };
+  }
+}
+function doInject() {
+  archive(); sim.inject();
+  run = sim.running ? { cond: condStr(), mode: sim.mode, comp: sim.competitor, changed: false, done: false } : null;
+  if (!run) msg('Nenhum composto marcado para injeção.');
+  track(-1); UI.paused = false; redrawAll();
+}
+function doClear() { archive(); sim.clear(); run = null; track(-1); redrawAll(); }
+function togglePause() { UI.paused = !UI.paused; main.redraw(); }
+function setMode(m) { if (sim.mode === m) return; archive(); sim.setMode(m); run = null; protMesh.visible = m === 'active'; compMesh.count = 0; track(-1); redrawAll(); }
+function setComp(v) { if (sim.competitor === v) return; sim.competitor = v; if (run && !sim.finished) run.changed = true; redrawAll(); }
+function setBeads(m) {
+  UI.beads = m; beadMesh.visible = m !== 'hidden';
+  beadMat.transparent = m === 'glass'; beadMat.opacity = m === 'glass' ? 0.22 : 1; beadMat.depthWrite = m !== 'glass'; beadMat.needsUpdate = true; main.redraw();
+}
+function setScale(v) { UI.scale = v; app.scale.setScalar(v); updatePosts(); main.redraw(); }
+function applyHL() {
+  molMeshes.forEach((m, k) => {
+    const dim = UI.hl >= 0 && UI.hl !== k;
+    m.material.color.set(dim ? 0x3d4350 : 0xffffff);
+    m.material.emissive.copy(cols[k]).multiplyScalar(dim ? 0 : UI.hl === k ? 0.55 : 0.22);
+  });
+}
+function track(i) {
+  UI.track = i; trailN = 0; trail.visible = halo.visible = i >= 0;
+  if (i >= 0) { trail.material.color.copy(cols[sim.cid[i]]); halo.material.color.copy(cols[sim.cid[i]]); }
+  main.redraw();
+}
+function describeMol(i) {
+  const c = COMPOUNDS[sim.cid[i]], s = sim.st[i], tb = sim.tBound[i], tf = sim.tFree[i];
+  const l2 = c.site === 'A' || c.site === 'B' ? `alvo: sítio ${c.site} · KD = ${fmtKD(c.KD)}` : c.site === 'M' ? 'adsorve de forma inespecífica na sílica' : 'não se liga — marca o tempo morto t₀';
+  let l3 = '';
+  if (s === 4) l3 = sim.site[i] >= 0 ? `LIGADA ao sítio ${c.site} da proteína #${sim.site[i] >> 1} · há ${fmt(sim.tA[i], 1)} s` : `adsorvida na sílica · há ${fmt(sim.tA[i], 1)} s`;
+  else if (s === 3) l3 = 'livre na fase móvel';
+  else if (s === 2 || s === 1) l3 = 'no capilar de injeção';
+  else if (s >= 5) l3 = `detectada em t = ${fmt(sim.tOut[i], 1)} s`;
+  const l4 = `associações: ${sim.ev[i]} · tempo ligada: ${tb + tf > 0 ? Math.round(100 * tb / (tb + tf)) : 0}%`;
+  const L = [`${c.name} #${(i % NPER) + 1}`, l2, l3, l4]; L.col = c.color; return L;
+}
+function describeProt(p) {
+  const occ = j => { const o = sim.occ[j]; return o === -1 ? 'livre' : o === -2 ? 'bloqueado pelo competidor' : 'ocupado por ' + COMPOUNDS[sim.cid[o]].name; };
+  const L = [`Proteína-alvo imobilizada #${p}`, 'sítio A (laranja): ' + occ(2 * p), 'sítio B (ciano): ' + occ(2 * p + 1), 'presa covalentemente à esfera de sílica']; L.col = '#c9bdf5'; return L;
+}
+
+/* ===================== Atualização visual ===================== */
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _a = new THREE.Vector3(), _c = new THREE.Color();
+const ZERO = new THREE.Matrix4().makeScale(0, 0, 0), UPV = new THREE.Vector3(0, 1, 0);
+function syncScene(dt) {
+  const S = sim, spin = UI.paused ? 0 : dt * Math.min(UI.speed, 4);
+  for (let k = 0; k < S.nC; k++) {
+    const mesh = molMeshes[k], sc = UI.hl >= 0 && UI.hl !== k ? 0.7 : 1;
+    for (let q = 0; q < NPER; q++) {
+      const i = k * NPER + q, s = S.st[i];
+      if (s < 2 || s > 5) { mesh.setMatrixAt(q, ZERO); continue; }
+      _q.fromArray(mq, 4 * i);
+      if (s !== 4 && spin > 0) { _a.fromArray(mw, 3 * i); const ang = _a.length() * spin; _q2.setFromAxisAngle(_a.normalize(), ang); _q.premultiply(_q2); _q.toArray(mq, 4 * i); }
+      _m.compose(_p.set(S.pos[3 * i], S.pos[3 * i + 1], S.pos[3 * i + 2]), _q, _s.setScalar(sc)); mesh.setMatrixAt(q, _m);
+      _c.copy(cols[k]); if (s === 4) _c.lerp(WHITE, 0.4); mesh.setColorAt(q, _c);
+    }
+    mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true;
+  }
+  // competidor ocupando bolsões A
+  const B = S.blocked, nb = S.mode === 'active' ? B.length : 0; compMesh.count = nb;
+  for (let m = 0; m < nb; m++) {
+    const j = B[m]; _a.fromArray(S.pkDir, 3 * j); _q.setFromUnitVectors(UPV, _a);
+    _m.compose(_p.fromArray(S.pkPos, 3 * j), _q, _s.setScalar(1)); compMesh.setMatrixAt(m, _m);
+  }
+  compMesh.instanceMatrix.needsUpdate = true;
+  // molécula acompanhada
+  if (UI.track >= 0) {
+    const i = UI.track, s = S.st[i];
+    halo.visible = s >= 2 && s <= 5;
+    if (halo.visible) {
+      halo.position.set(S.pos[3 * i], S.pos[3 * i + 1], S.pos[3 * i + 2]); halo.rotation.y += dt * 1.5;
+      trailAcc += dt;
+      if (trailAcc > 1 / 30 && !UI.paused) {
+        trailAcc = 0; trailPos.copyWithin(3, 0, (TRN - 1) * 3); trailPos[0] = halo.position.x; trailPos[1] = halo.position.y; trailPos[2] = halo.position.z;
+        trailN = Math.min(TRN, trailN + 1); trailGeo.setDrawRange(0, trailN); trailGeo.attributes.position.needsUpdate = true;
+      }
+    }
+  }
+  detMat.emissive.copy(detCol).multiplyScalar(detPulse * 0.9); detPulse *= Math.exp(-dt * 5);
+}
+const WHITE = new THREE.Color(1, 1, 1);
+
+/* ===================== Seleção por raio ===================== */
+const raycaster = new THREE.Raycaster(), _inv = new THREE.Matrix4(), _lr = new THREE.Ray();
+function pickScene(ray) {
+  app.updateWorldMatrix(true, false);
+  _inv.copy(app.matrixWorld).invert(); _lr.copy(ray).applyMatrix4(_inv);
+  const o = _lr.origin, d = _lr.direction, S = sim; let best = null, bt = 1e9;
+  const hit = (cx, cy, cz, r) => { const ox = cx - o.x, oy = cy - o.y, oz = cz - o.z, tca = ox * d.x + oy * d.y + oz * d.z; if (tca < 0) return -1; const d2 = ox * ox + oy * oy + oz * oz - tca * tca; if (d2 > r * r) return -1; return tca - Math.sqrt(r * r - d2); };
+  for (let i = 0; i < S.N; i++) { const s = S.st[i]; if (s < 2 || s > 5) continue; const t = hit(S.pos[3 * i], S.pos[3 * i + 1], S.pos[3 * i + 2], 0.026); if (t >= 0 && t < bt) { bt = t; best = { kind: 'mol', i }; } }
+  if (S.mode === 'active') for (let p = 0; p < S.nP; p++) { const t = hit(S.pc[3 * p], S.pc[3 * p + 1], S.pc[3 * p + 2], CFG.rProt); if (t >= 0 && t < bt) { bt = t; best = { kind: 'prot', i: p }; } }
+  if (UI.beads === 'solid') for (let b = 0; b < S.nB; b++) { const t = hit(S.bx[b], S.by[b], S.bz[b], S.br[b] * 0.97); if (t >= 0 && t < bt) { bt = t; best = null; } }
+  if (!best) return null;
+  best.dist = bt * app.scale.x; best.point = _lr.at(bt, new THREE.Vector3()).applyMatrix4(app.matrixWorld); return best;
+}
+function pick(ray) {
+  let best = null;
+  if (main.mesh.visible) {
+    raycaster.ray.copy(ray); const h = raycaster.intersectObject(main.mesh, false)[0];
+    if (h) best = { kind: 'panel', btn: main.atUV(h.uv), dist: h.distance, point: h.point };
+  }
+  const s = pickScene(ray);
+  if (s && (!best || s.dist < best.dist)) best = s;
+  return best;
+}
+const hovers = {};
+function setHover(src, id) {
+  hovers[src] = id; const h = hovers.desk ?? hovers.c0 ?? hovers.c1 ?? null;
+  if (main.hover !== h) { main.hover = h; main.redraw(); }
+}
+const hitDesc = h => h.kind === 'mol' ? describeMol(h.i) : describeProt(h.i);
+
+/* ---------- desktop: mouse ---------- */
+const mouse = { ndc: new THREE.Vector2(), x: 0, y: 0, in: false, down: null }; let deskHit = null, lastTip = '';
+const tipDom = $('tip');
+renderer.domElement.addEventListener('pointermove', e => { const r = renderer.domElement.getBoundingClientRect(); mouse.in = true; mouse.x = e.clientX; mouse.y = e.clientY; mouse.ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); });
+renderer.domElement.addEventListener('pointerleave', () => { mouse.in = false; });
+renderer.domElement.addEventListener('pointerdown', e => { mouse.down = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (mouse.down && Math.hypot(e.clientX - mouse.down[0], e.clientY - mouse.down[1]) < 6 && deskHit && deskHit.kind === 'mol') track(UI.track === deskHit.i ? -1 : deskHit.i);
+  mouse.down = null;
+});
+function deskHover() {
+  deskHit = null;
+  if (mouse.in && !mouse.down) { raycaster.setFromCamera(mouse.ndc, camera); deskHit = pickScene(raycaster.ray); }
+  if (deskHit) {
+    const t = hitDesc(deskHit).join('\n'); if (t !== lastTip) { tipDom.textContent = t; lastTip = t; }
+    tipDom.style.display = 'block'; tipDom.style.left = Math.min(mouse.x + 16, innerWidth - 350) + 'px'; tipDom.style.top = (mouse.y + 18) + 'px';
+  } else if (tipDom.style.display !== 'none') { tipDom.style.display = 'none'; lastTip = ''; }
+  renderer.domElement.style.cursor = deskHit && deskHit.kind === 'mol' ? 'pointer' : '';
+}
+const cvP = $('cvPanel');
+const panelPx = e => { const r = cvP.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * main.W, (e.clientY - r.top) / r.height * main.H]; };
+cvP.addEventListener('pointermove', e => { const b = main.at(...panelPx(e)); setHover('desk', b ? b.id : null); cvP.style.cursor = b ? 'pointer' : 'default'; });
+cvP.addEventListener('pointerleave', () => setHover('desk', null));
+cvP.addEventListener('click', e => { const b = main.at(...panelPx(e)); if (b && b.onClick) b.onClick(); });
+document.querySelectorAll('.tg').forEach(b => b.addEventListener('click', () => $(b.dataset.h).classList.toggle('closed')));
+if (innerWidth < 760) ['bxP', 'bxC', 'bxR'].forEach(id => $(id).classList.add('closed'));
+else if (innerHeight < 980) $('bxR').classList.add('closed');
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'BUTTON') return;
+  if (e.code === 'Space') { e.preventDefault(); togglePause(); } else if (e.key === 'i' || e.key === 'I') doInject();
+});
+
+/* ---------- WebXR: controles, mãos, locomoção ---------- */
+const ctrls = [], cmf = new XRControllerModelFactory(), hmf = new XRHandModelFactory();
+const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]);
+for (let i = 0; i < 2; i++) {
+  const c = renderer.xr.getController(i); rig.add(c);
+  const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0x8fd3ff, transparent: true, opacity: 0.85, depthTest: false }));
+  line.renderOrder = 50; line.scale.z = 2.5; c.add(line);
+  const pt = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false }));
+  pt.renderOrder = 51; pt.visible = false; scene.add(pt);
+  const st = { c, line, pt, src: null, hit: null, id: 'c' + i };
+  c.addEventListener('connected', e => { st.src = e.data; line.visible = e.data.targetRayMode === 'tracked-pointer'; });
+  c.addEventListener('disconnected', () => { st.src = null; st.hit = null; pt.visible = false; setHover(st.id, null); });
+  c.addEventListener('selectstart', () => onSelect(st));
+  const grip = renderer.xr.getControllerGrip(i); grip.add(cmf.createControllerModel(grip)); rig.add(grip);
+  const hand = renderer.xr.getHand(i); hand.add(hmf.createHandModel(hand, 'spheres')); rig.add(hand);
+  ctrls.push(st);
+}
+function onSelect(st) {
+  const h = st.hit; if (!h) return;
+  if (h.kind === 'panel' && h.btn && h.btn.onClick) h.btn.onClick();
+  else if (h.kind === 'mol') track(UI.track === h.i ? -1 : h.i);
+  else return;
+  try { st.src.gamepad.hapticActuators[0].pulse(0.4, 30); } catch (e) { }
+}
+const _ray = new THREE.Ray();
+let tipKey = null, tipT = 0;
+function xrHover(dt) {
+  let tipHit = null;
+  for (const st of ctrls) {
+    if (!st.src) continue;
+    st.c.updateWorldMatrix(true, false);
+    _ray.origin.setFromMatrixPosition(st.c.matrixWorld); _ray.direction.set(0, 0, -1).transformDirection(st.c.matrixWorld);
+    const h = pick(_ray); st.hit = h;
+    st.line.scale.z = h ? h.dist : 2.5; st.pt.visible = !!h;
+    if (h) { st.pt.position.copy(h.point); st.pt.scale.setScalar(Math.max(1, h.dist)); }
+    setHover(st.id, h && h.kind === 'panel' && h.btn ? h.btn.id : null);
+    if (h && (h.kind === 'mol' || h.kind === 'prot') && (!tipHit || st.src.handedness === 'right')) tipHit = h;
+  }
+  tipT += dt;
+  if (!tipHit) { tip3.mesh.visible = false; tipKey = null; return; }
+  const key = tipHit.kind + tipHit.i;
+  if (key !== tipKey || tipT > 0.2) { tipKey = key; tipT = 0; tipLines = hitDesc(tipHit); tip3.redraw(); }
+  const head = camera.getWorldPosition(_p);
+  _a.subVectors(head, tipHit.point).normalize();
+  tip3.mesh.position.copy(tipHit.point).addScaledVector(_a, 0.08); tip3.mesh.position.y += 0.08;
+  tip3.mesh.lookAt(head); tip3.mesh.visible = true;
+}
+const prevBtn = {}; let turnArmed = true;
+const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _h = new THREE.Vector3();
+function headYaw() { camera.getWorldDirection(_f); _f.y = 0; if (_f.lengthSq() < 1e-6) _f.set(0, 0, -1); return _f.normalize(); }
+function snapTurn(a) { camera.getWorldPosition(_h); rig.position.sub(_h).applyAxisAngle(UPV, a).add(_h); rig.rotation.y += a; }
+function handleGamepads(dt) {
+  const s = renderer.xr.getSession(); if (!s) return;
+  for (const src of s.inputSources) {
+    const gp = src.gamepad; if (!gp) continue;
+    const ax = gp.axes, sx = ax.length >= 4 ? ax[2] : (ax[0] || 0), sy = ax.length >= 4 ? ax[3] : (ax[1] || 0), hd = src.handedness;
+    if (hd === 'left' && Math.hypot(sx, sy) > 0.15) { headYaw(); _r.set(-_f.z, 0, _f.x); rig.position.addScaledVector(_f, -sy * 1.6 * dt).addScaledVector(_r, sx * 1.6 * dt); }
+    if (hd === 'right') {
+      if (Math.abs(sx) > 0.7 && turnArmed) { snapTurn(sx > 0 ? -Math.PI / 6 : Math.PI / 6); turnArmed = false; }
+      if (Math.abs(sx) < 0.3) turnArmed = true;
+      if (Math.abs(sy) > 0.5) rig.position.y = THREE.MathUtils.clamp(rig.position.y - sy * 0.9 * dt, -1.6, 1.6);
+    }
+    const b4 = !!(gp.buttons[4] && gp.buttons[4].pressed), b5 = !!(gp.buttons[5] && gp.buttons[5].pressed), pb = prevBtn[hd] || {};
+    if (b4 && !pb.b4) placePanel();
+    if (b5 && !pb.b5) togglePause();
+    prevBtn[hd] = { b4, b5 };
+  }
+}
+function placePanel() {
+  const head = camera.getWorldPosition(new THREE.Vector3()), f = headYaw().clone(), left = new THREE.Vector3(f.z, 0, -f.x);
+  main.mesh.position.copy(head).addScaledVector(f, 0.72).addScaledVector(left, 0.3); main.mesh.position.y -= 0.34;
+  main.mesh.lookAt(head);
+}
+const freeSpot = () => [CFG.chX - 0.1, 0.02, 0]; // centro da câmara de observação sem esferas
+function goPreset(name) {
+  const w = v => app.localToWorld(v);
+  app.updateWorldMatrix(true, false);
+  if (renderer.xr.isPresenting) {
+    let H, yaw, floorLevel = false;
+    if (name === 'geral') { H = new THREE.Vector3(0, 0, 2.9); yaw = 0; floorLevel = true; }
+    else if (name === 'entrada') { H = w(new THREE.Vector3(-2.15, 0.02, 0)); yaw = -Math.PI / 2; }
+    else if (name === 'interior') { H = w(new THREE.Vector3(...freeSpot())); yaw = -Math.PI / 2; }
+    else { const d = w(new THREE.Vector3(CFG.xDet, 0, 0)); H = new THREE.Vector3(d.x - 0.4, 0, 1.7); floorLevel = true; yaw = Math.atan2(-(1.22 - H.x), -(-1.25 - H.z)); }
+    rig.rotation.set(0, yaw, 0);
+    const off = new THREE.Vector3(camera.position.x, 0, camera.position.z).applyAxisAngle(UPV, yaw);
+    rig.position.set(H.x - off.x, floorLevel ? 0 : H.y - camera.position.y, H.z - off.z);
+    needPlace = 2;
+  } else {
+    const P = {
+      geral: overview(),
+      entrada: [w(new THREE.Vector3(-2.38, 0.03, 0.05)), w(new THREE.Vector3(-1.2, 0, 0))],
+      interior: (() => { const f = freeSpot(); return [w(new THREE.Vector3(...f)), w(new THREE.Vector3(f[0] + 0.6, f[1] * 0.7, f[2] * 0.7))]; })(),
+      detector: [new THREE.Vector3(3.4, 1.9, 2.6), new THREE.Vector3(1.4, 1.9, -0.8)],
+    }[name];
+    camera.position.copy(P[0]); controls.target.copy(P[1]); controls.update();
+  }
+}
+
+/* ---------- sessões VR / realidade mista ---------- */
+let needPlace = 0, deskCam = null, xrKind = null;
+async function startXR(kind) {
+  try {
+    const s = await navigator.xr.requestSession(kind, { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking', 'layers'] });
+    renderer.xr.setReferenceSpaceType('local-floor');
+    await renderer.xr.setSession(s);
+    xrKind = kind; deskCam = [camera.position.clone(), controls.target.clone()]; controls.enabled = false;
+    rig.position.set(0, 0, kind === 'immersive-ar' ? 2.2 : 2.9); rig.rotation.set(0, 0, 0);
+    const ar = kind === 'immersive-ar';
+    scene.background = ar ? null : BG; scene.fog = ar ? null : FOG; sky.visible = floor.visible = !ar;
+    if (ar && UI.scale === 1) setScale(0.5);
+    main.mesh.visible = true; needPlace = 3; redrawAll();
+    s.addEventListener('end', onXREnd);
+  } catch (e) { msg('Não foi possível iniciar a sessão imersiva: ' + (e.message || e)); }
+}
+function onXREnd() {
+  xrKind = null; main.mesh.visible = false; tip3.mesh.visible = false;
+  rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0);
+  scene.background = BG; scene.fog = FOG; sky.visible = floor.visible = true;
+  if (deskCam) { camera.position.copy(deskCam[0]); controls.target.copy(deskCam[1]); }
+  camera.quaternion.identity(); controls.enabled = true; controls.update();
+  for (const st of ctrls) { st.pt.visible = false; setHover(st.id, null); }
+  redrawAll();
+}
+$('bVR').addEventListener('click', () => startXR('immersive-vr'));
+$('bAR').addEventListener('click', () => startXR('immersive-ar'));
+(async () => {
+  if (!navigator.xr) { msg('WebXR indisponível neste navegador. No Meta Quest 3, abra esta página no navegador do Quest (por HTTPS) e toque em “Entrar em VR”. Aqui funciona em modo desktop.'); return; }
+  let vr = false, ar = false;
+  try { vr = await navigator.xr.isSessionSupported('immersive-vr'); } catch (e) { }
+  try { ar = await navigator.xr.isSessionSupported('immersive-ar'); } catch (e) { }
+  $('bVR').disabled = !vr; $('bAR').disabled = !ar;
+  if (!vr) msg('Este navegador não oferece VR imersivo aqui. No Meta Quest 3, abra a página no navegador do Quest (por HTTPS).');
+})();
+
+new ResizeObserver(() => { if (renderer.xr.isPresenting) return; const w = stage.clientWidth, h = stage.clientHeight; if (!w || !h) return; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h); }).observe(stage);
+
+/* ===================== Laço principal ===================== */
+const clock = new THREE.Clock(); let uiT = 0, chT = 0, rsT = 0;
+function frame() {
+  const dt = Math.min(clock.getDelta(), 0.1), xr = renderer.xr.isPresenting;
+  if (xr) { handleGamepads(dt); if (needPlace > 0 && --needPlace === 0) placePanel(); }
+  else controls.update();
+  if (!UI.paused) sim.advance(dt * UI.speed);
+  syncScene(dt);
+  if (xr) xrHover(dt); else deskHover();
+  const live = sim.running && !sim.finished && !UI.paused;
+  uiT += dt; chT += dt; rsT += dt;
+  if (live && uiT > 0.5) { uiT = 0; main.redraw(); }
+  if (live && chT > 0.5) { chT = 0; chrom.redraw(); }
+  if (live && rsT > 1.0) { rsT = 0; res.redraw(); }
+  if (run && sim.finished && !run.done) {
+    run.done = true;
+    if (run.mode === 'control' && !run.comp && !run.changed) computeResults().rows.forEach((r, k) => { if (r.kp != null) ctrlK[k] = r.kp; });
+    redrawAll();
+  }
+  renderer.render(scene, camera);
+}
+applyHL(); redrawAll(); syncScene(0);
+renderer.setAnimationLoop(frame);
+$('load').remove();
+window.__wac = { ctrls, xrHover, onSelect, placePanel, main, tip3, track, sim, UI, run: () => run, doInject, setMode, setComp, goPreset, computeResults, camera, controls, renderer, scene, frame };
+</script>
+</body>
+</html>

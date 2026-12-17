@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RQC em VR · Controle de qualidade associado ao ribossomo</title>
+<meta name="claude:search" content="Animação 3D interativa em WebXR da via de controle de qualidade associado ao ribossomo (RQC), para o Meta Quest 3 ou navegador. Mostra o estol e a colisão de ribossomos, ZNF598, o complexo hRQT/ASC-1, NEMF, Listerina, CAT tailing, p97/VCP e o proteassomo, com estruturas reais do PDB e AlphaFold. Visualizador molecular em realidade virtual e aumentada.">
+<style>
+  :root { --bg:#0c1222; --panel:rgba(14,20,38,.86); --line:rgba(140,170,255,.28); --txt:#e8ecf6; --dim:#9aa6c0; --acc:#6f9bff; }
+  html,body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--txt); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  canvas { display:block; }
+  #loading { position:fixed; inset:0; display:grid; place-items:center; font-size:18px; color:var(--dim); background:var(--bg); z-index:5; }
+  #hud { position:fixed; left:16px; top:16px; width:min(420px, calc(100vw - 32px)); max-height:calc(100vh - 32px); overflow:auto;
+         background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:16px 18px; box-sizing:border-box; backdrop-filter:blur(6px); }
+  #hud h1 { font-size:13px; font-weight:600; letter-spacing:.04em; color:#8fb0ff; margin:0 0 6px; text-transform:uppercase; }
+  #ttl { font-size:20px; font-weight:700; margin:0 0 8px; }
+  #txt { font-size:14.5px; line-height:1.5; margin:0 0 8px; }
+  #src { font-size:12px; line-height:1.45; color:var(--dim); font-style:italic; margin:0 0 12px; }
+  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  button { background:#1e2a48; color:#fff; border:1px solid var(--line); border-radius:10px; padding:7px 11px; font-size:14px; cursor:pointer; }
+  button:hover { background:#28396a; } button:disabled { opacity:.4; cursor:not-allowed; }
+  .xr { background:#3557c9; font-weight:600; } .xr.ar { background:#2a8a72; }
+  #slider { width:100%; margin:10px 0 4px; accent-color:var(--acc); }
+  #time { font-size:12px; color:var(--dim); margin-left:auto; font-variant-numeric:tabular-nums; }
+  details { margin-top:10px; font-size:13px; } summary { cursor:pointer; color:#bcd0ff; }
+  #chlist { display:flex; flex-direction:column; gap:4px; margin-top:8px; }
+  #chlist button { text-align:left; font-size:13px; padding:6px 9px; background:transparent; }
+  #chlist button.on { background:#28396a; }
+  #about, .help { font-size:12px; color:var(--dim); line-height:1.45; }
+  .help b { color:#cfdaf5; font-weight:600; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/jsm/" } }
+</script>
+</head>
+<body>
+<div id="loading">Carregando estruturas… <span>0%</span></div>
+<div id="hud">
+  <h1>Via RQC · Quest 3 / WebXR</h1>
+  <div class="row" style="margin-bottom:12px">
+    <button id="bVR" class="xr">Entrar em VR</button>
+    <button id="bAR" class="xr ar">Entrar em AR (passthrough)</button>
+  </div>
+  <p id="xrmsg" class="help" style="display:none;color:#ffb4a8"></p>
+  <div id="ttl"></div>
+  <div id="txt"></div>
+  <div id="src"></div>
+  <div class="row">
+    <button id="bPrev" title="Capítulo anterior">◀◀</button>
+    <button id="bPlay" title="Play/Pausa">❚❚</button>
+    <button id="bNext" title="Próximo capítulo">▶▶</button>
+    <button id="bSpeed" title="Velocidade">1×</button>
+    <button id="bLbl" title="Mostrar/ocultar rótulos">Rótulos</button>
+    <span id="time"></span>
+  </div>
+  <input id="slider" type="range" min="0" value="0">
+  <details open><summary>Capítulos</summary><div id="chlist"></div></details>
+  <details><summary>Controles no Quest 3</summary>
+    <p class="help"><b>Gatilho</b> nos botões do painel · <b>A/X</b> próximo capítulo · <b>B/Y</b> anterior · <b>analógico ←/→</b> avança/volta no tempo · <b>analógico ↑/↓</b> zoom · <b>grip</b> segura e move o modelo (dois grips: escala) · <b>pinça</b> (mãos) funciona como gatilho · <b>Recentrar</b> no painel reposiciona tudo à sua frente.</p>
+  </details>
+  <details><summary>Sobre as estruturas</summary><p id="about"></p></details>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

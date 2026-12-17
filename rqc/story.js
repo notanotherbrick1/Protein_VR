@@ -1,0 +1,115 @@
+// Roteiro da animação RQC — edite textos, durações e enquadramentos aqui.
+// focus: ponto (Å, referencial do disomo 7QVP) que fica no centro da cena; yaw: rotação (rad); zoom: escala relativa.
+
+export const CHAPTERS = [
+  {
+    id: 'stall', dur: 16, focus: 'disome', yaw: 2.75, zoom: 0.80,
+    title: '1 · Estol do ribossomo e colisão',
+    text: 'O ribossomo líder para sobre o mRNA (aqui, o estol do XBP1u; poli(A)/poli-Lys tem efeito semelhante). O ribossomo seguinte continua traduzindo, alcança o líder e colide: forma-se um disomo. A interface 40S–40S do disomo colidido é o sinal reconhecido pelo controle de qualidade.',
+    src: 'Disomo humano colidido no mRNA XBP1u — PDB 7QVP (Narita et al., Nat Commun 2022).',
+    labels: ['lead40S', 'lead60S', 'coll40S', 'coll60S', 'mRNA', 'stall'],
+  },
+  {
+    id: 'znf598', dur: 14, focus: 'interface', yaw: 2.75, zoom: 0.95,
+    title: '2 · ZNF598 marca a colisão',
+    text: 'A E3 ubiquitina-ligase ZNF598 (Hel2 em levedura) reconhece o disomo. No contato cabeça-com-cabeça, RACK1 do líder encosta em uS3, uS10 e eS10 do ribossomo colidido (em magenta). ZNF598 monoubiquitina eS10 e forma cadeias de poli-Ub ligadas por K63 em uS10 — a marca necessária para o hRQT.',
+    src: 'ZNF598: modelo AlphaFold AF-Q86UK7 (resíduos 27–160, pLDDT > 70), posição esquemática. Ubiquitina: PDB 1UBQ; geometria das cadeias ilustrativa.',
+    labels: ['ZNF598', 'uS10', 'ubK63', 'coll40S', 'lead40S'],
+  },
+  {
+    id: 'rqt', dur: 13, focus: 'lead40S', yaw: 2.75, zoom: 1.0,
+    title: '3 · Recrutamento do hRQT (complexo ASC-1)',
+    text: 'O hRQT — ASCC3 (helicase Ski2-like; Slh1), ASCC2 (Cue3; domínio CUE que liga Ub) e TRIP4 (Rqt4) — é recrutado pela poli-Ub K63 de uS10 e engata a subunidade 40S do ribossomo líder. A dissociação exige o mRNA acessível e um ribossomo vizinho.',
+    src: 'RQT de levedura (Slh1–Cue3–Rqt4) ligado ao ribossomo estolado de um disomo — PDB 7ZUW (Best et al., Nat Commun 2023), sobreposto ao 18S do líder. Linha tracejada: interação CUE–Ub (região flexível, não resolvida).',
+    labels: ['ASCC3', 'ASCC2', 'TRIP4', 'lead40S', 'ubK63'],
+  },
+  {
+    id: 'split', dur: 16, focus: 'lead80S', yaw: 2.75, zoom: 0.95,
+    title: '4 · ASCC3 puxa o mRNA e separa as subunidades',
+    text: 'Com hidrólise de ATP, a helicase ASCC3 transloca no mRNA e exerce tração que desestabiliza a 40S do líder, até a dissociação em 40S + 60S. O peptidil-tRNA fica preso à 60S, com a cadeia nascente no túnel de saída. O mRNA segue para decaimento (NGD).',
+    src: 'Modelo de tração do mRNA proposto por Best et al., 2023. Trajetória de dissociação esquemática.',
+    labels: ['ASCC3', 'lead40S', 'lead60S', 'tRNA_P'],
+  },
+  {
+    id: 'nemf', dur: 11, focus: 'lead60S', yaw: 0.55, zoom: 1.15,
+    title: '5 · NEMF reconhece a 60S com peptidil-tRNA',
+    text: 'NEMF (Rqc2) ocupa a face de interface da 60S, onde estava a 40S, e contata ao mesmo tempo a 60S e o peptidil-tRNA no sítio P. Essa leitura combinada distingue as raras 60S “travadas” das numerosas 60S vazias.',
+    src: 'Complexo 60S–NEMF–Listerina–peptidil-tRNA de mamífero (coelho) — PDB 3J92 (Shao et al., Mol Cell 2015), sobreposto ao 28S do líder.',
+    labels: ['NEMF', 'tRNA_P', 'lead60S', 'chain'],
+  },
+  {
+    id: 'ltn1', dur: 11, focus: 'lead60S', yaw: 0.55, zoom: 1.15,
+    title: '6 · Recrutamento da Listerina (LTN1)',
+    text: 'NEMF recruta e estabiliza o domínio N-terminal da Listerina. O domínio RWD C-terminal toca a 60S e posiciona o RING (atividade E3) junto à saída do túnel, onde emerge a cadeia nascente.',
+    src: 'Listerina e NEMF: PDB 3J92 (Shao et al., 2015). Domínios não resolvidos da Listerina não aparecem.',
+    labels: ['LTN1', 'NEMF', 'chain', 'exit'],
+  },
+  {
+    id: 'cat', dur: 30, focus: 'tunnel', yaw: 0.55, zoom: 1.25,
+    title: '7 · CAT tailing: a 60S “rumina” a cadeia',
+    text: 'Sem mRNA e sem 40S, NEMF traz tRNAs carregados ao sítio A e a 60S adiciona resíduos ao C-terminal: a cauda CAT (Ala e Thr em levedura; rica em Ala em mamíferos). A cauda empurra a cadeia para fora do túnel e expõe uma lisina antes escondida (azul) — substrato da Listerina. Se a ubiquitinação falha, a cauda Ala atua como degron.',
+    src: 'tRNA no sítio A: aproximação (rotação do tRNA do sítio P). Túnel calculado a partir da 60S de 7QVP e da cadeia nascente de 3J92. 60S translúcida para mostrar o túnel.',
+    labels: ['NEMF', 'tRNA_A', 'tRNA_P', 'catTail', 'lys', 'LTN1'],
+  },
+  {
+    id: 'ubiq', dur: 14, focus: 'exit', yaw: 0.55, zoom: 1.25,
+    title: '8 · A Listerina ubiquitina a cadeia nascente',
+    text: 'Com a lisina exposta na saída do túnel, o RING da Listerina transfere ubiquitina da E2 e constrói cadeias de poli-Ub ligadas por K48 sobre a cadeia ainda presa à 60S.',
+    src: 'Ubiquitina: PDB 1UBQ. Posição das Ub e da E2 esquemáticas (E2 não mostrada).',
+    labels: ['LTN1', 'ubK48', 'lys', 'catTail'],
+  },
+  {
+    id: 'extract', dur: 20, focus: 'vcp', yaw: 0.55, zoom: 0.95,
+    title: '9 · Extração pela p97/VCP e liberação do tRNA',
+    text: 'A ATPase p97/VCP (Cdc48), com UFD1–NPL4 (e TCF25/Rqc1), reconhece a poli-Ub e puxa a cadeia pelo poro central do hexâmero. ANKZF1 (Vms1) cliva o peptidil-tRNA no braço aceptor e solta a cadeia da 60S.',
+    src: 'Cdc48–Npl4 de levedura processando substrato poli-ubiquitinado — PDB 6OA9 (Twomey et al., Science 2019); UFD1 não resolvida. ANKZF1: AlphaFold AF-Q9H8Y5 (res. 192–353, pLDDT > 70). Posições esquemáticas.',
+    labels: ['VCP', 'NPL4', 'ANKZF1', 'ubK48', 'chain'],
+  },
+  {
+    id: 'proteasome', dur: 22, focus: 'proteasome', yaw: 0.55, zoom: 0.85,
+    title: '10 · Degradação no proteassomo 26S',
+    text: 'A cadeia poli-ubiquitinada chega ao proteassomo 26S. A partícula reguladora 19S reconhece a poli-Ub, remove-a para reciclagem (desubiquitinase Rpn11/PSMD14) e desenovela o substrato pelo anel de ATPases; na câmara do 20S, a cadeia é clivada em peptídeos curtos.',
+    src: 'Proteassomo 26S humano engajado com substrato — PDB 6MSB (Dong et al., Nature 2019).',
+    labels: ['P19S', 'P20S', 'ubK48', 'peptides'],
+  },
+  {
+    id: 'recycle', dur: 11, focus: 'lead60S', yaw: 0.55, zoom: 1.0,
+    title: '11 · Reciclagem',
+    text: 'Os fatores da RQC deixam a 60S, que volta ao conjunto de subunidades livres. Resultado: o produto truncado foi eliminado, as subunidades foram recicladas e o mRNA defeituoso, degradado.',
+    src: 'Montagem ilustrativa: estruturas de espécies diferentes sobrepostas ao disomo humano 7QVP; superfícies gaussianas de baixa resolução; cinética e trajetórias esquemáticas.',
+    labels: ['lead60S'],
+  },
+];
+
+// Rótulos: texto e cor
+export const LABELS = {
+  lead40S: ['40S · ribossomo líder (estolado)', '#E8CFA2'],
+  lead60S: ['60S · ribossomo líder', '#A9CBEA'],
+  coll40S: ['40S · ribossomo colidido', '#D5CEC2'],
+  coll60S: ['60S · ribossomo colidido', '#BCCCDB'],
+  mRNA: ['mRNA', '#FF6B6B', 'c'],
+  stall: ['estol', '#FF4D4D', 'c'],
+  ZNF598: ['ZNF598 (Hel2)', '#FF8C9A', 'r'],
+  uS10: ['uS10 / eS10 (colidido)', '#F07AB8', 'l'],
+  ubK63: ['poli-Ub K63 em uS10', '#FFD23F', 'r'],
+  ASCC3: ['ASCC3 (Slh1) · helicase', '#B48CF0', 'l'],
+  ASCC2: ['ASCC2 (Cue3) · CUE', '#D7B0FA', 'r'],
+  TRIP4: ['TRIP4 (Rqt4)', '#9C82D9', 'l'],
+  tRNA_P: ['peptidil-tRNA (sítio P)', '#9BE27A', 'l'],
+  tRNA_A: ['Ala-tRNA (sítio A)', '#FFB347', 'r'],
+  NEMF: ['NEMF (Rqc2)', '#3CCFC8', 'l'],
+  LTN1: ['Listerina / LTN1 (Ltn1)', '#FF6B76', 'r'],
+  chain: ['cadeia nascente', '#E6E6E6', 'r'],
+  exit: ['saída do túnel', '#E6E6E6', 'l'],
+  catTail: ['cauda CAT (Ala)', '#FF9F1C', 'l'],
+  lys: ['Lys', '#5AA2FF', 'r'],
+  ubK48: ['poli-Ub K48', '#FFD23F', 'r'],
+  VCP: ['p97/VCP (Cdc48)', '#5FD38D', 'r'],
+  NPL4: ['NPL4', '#B9E6D3', 'l'],
+  ANKZF1: ['ANKZF1 (Vms1)', '#F7B987', 'r'],
+  P19S: ['19S · partícula reguladora', '#D58A98', 'r'],
+  P20S: ['20S · núcleo catalítico', '#A48BB5', 'r'],
+  peptides: ['peptídeos', '#E6E6E6', 'r'],
+};
+
+export const ABOUT = 'Estruturas: 7QVP (disomo humano), 7ZUW (RQT de levedura), 3J92 (60S–NEMF–Listerina de coelho), 6OA9 (Cdc48–Npl4 de levedura), 6MSB (proteassomo 26S humano), 1UBQ (ubiquitina) — RCSB PDB; ZNF598 e ANKZF1 — AlphaFold DB (CC BY 4.0). Tudo foi sobreposto ao disomo 7QVP; superfícies gaussianas de baixa resolução. Fatores sem estrutura no ribossomo (ZNF598, ANKZF1, p97, proteassomo) têm posição esquemática; o tRNA do sítio A é uma aproximação. Cinética e trajetórias são ilustrativas.';
